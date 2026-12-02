@@ -19,7 +19,7 @@ enum BlankMode {
   String get shortName {
     switch (this) {
       case BlankMode.photoCross:
-        return 'Бланк с крестом (учебный)';
+        return 'Крест (учебный)';
       case BlankMode.detailed:
         return 'Подробный расчёт';
     }

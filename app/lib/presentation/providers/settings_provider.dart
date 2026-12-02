@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/calculation/models/heat_process.dart';
 import '../../core/theme/app_haptics.dart';
 import '../../data/repositories/app_settings_repository.dart';
 
@@ -49,6 +50,13 @@ class AppSettingsNotifier extends StateNotifier<AppSettings> {
     _dirtyBeforeLoad = true;
     AppHaptics.enabled = enabled;
     state = state.copyWith(hapticsEnabled: enabled);
+    await _enqueueSave(state);
+  }
+
+  Future<void> setDefaultProcess(HeatProcess process) async {
+    if (state.defaultProcess == process) return;
+    _dirtyBeforeLoad = true;
+    state = state.copyWith(defaultProcess: process);
     await _enqueueSave(state);
   }
 

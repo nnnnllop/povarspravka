@@ -95,7 +95,8 @@ class _FakeProductRepo extends ProductRepository {
 
   @override
   Future<Map<String, int>> getCountBySource({bool? isDish}) async {
-    final matching = products.where((p) => isDish == null || p.isDishOnly == isDish);
+    final matching =
+        products.where((p) => isDish == null || p.isDishOnly == isDish);
     return {
       'skurikhin': matching.where((p) => p.source == 'skurikhin').length,
       'bls': matching.where((p) => p.source == 'bls').length,
@@ -104,7 +105,8 @@ class _FakeProductRepo extends ProductRepository {
   }
 
   @override
-  Future<List<ProductNutrient>> getNutrientsForProduct(int id) async => const [];
+  Future<List<ProductNutrient>> getNutrientsForProduct(int id) async =>
+      const [];
 }
 
 class _MemCustomProductsRepo extends CustomProductsRepository {
@@ -143,7 +145,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('v1.2 P0-1: dirty-state & discardChanges', () {
-    test('edits stay dirty across autosaves and discardChanges reverts saved dish',
+    test(
+        'edits stay dirty across autosaves and discardChanges reverts saved dish',
         () async {
       final storage = _MemStorage();
       final saved = Dish(
@@ -211,7 +214,8 @@ void main() {
       );
       storage._saved = [original];
 
-      await tester.pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
+      await tester
+          .pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Исходный суп'));
@@ -227,7 +231,7 @@ void main() {
       // Back -> "Выйти без сохранения" reverts dish to original snapshot.
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Не сохранять изменения?'), findsOneWidget);
+      expect(find.text('Сохранить изменения перед выходом?'), findsOneWidget);
       await tester.tap(find.text('Выйти без сохранения'));
       await tester.pumpAndSettle();
 
@@ -293,7 +297,8 @@ void main() {
       );
       storage._saved = [savedOther];
 
-      await tester.pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
+      await tester
+          .pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
       await tester.pumpAndSettle();
 
       final container = ProviderScope.containerOf(
@@ -302,12 +307,11 @@ void main() {
       container.read(dishProvider.notifier).setTitle('Название без продуктов');
       await tester.pumpAndSettle();
 
-      expect(find.text('Открытый расчёт'), findsOneWidget);
-      expect(find.text('Название без продуктов'), findsOneWidget);
-      expect(find.text('Ингредиенты ещё не добавлены'), findsOneWidget);
-      expect(find.text('Продолжить'), findsOneWidget);
+      expect(find.byKey(const ValueKey('active-draft-card')), findsOneWidget);
+      expect(find.text('Продолжить: Название без продуктов'),
+          findsOneWidget);
 
-      await tester.tap(find.text('Продолжить'));
+      await tester.tap(find.byKey(const ValueKey('active-draft-card')));
       await tester.pumpAndSettle();
       expect(find.byType(RecipeEditorScreen), findsOneWidget);
       expect(container.read(dishProvider).title, 'Название без продуктов');
@@ -317,7 +321,7 @@ void main() {
       await tester.pump();
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Не сохранять изменения?'), findsOneWidget);
+      expect(find.text('Сохранить изменения перед выходом?'), findsOneWidget);
       await tester.tap(find.text('Остаться'));
       await tester.pumpAndSettle();
       expect(find.byType(RecipeEditorScreen), findsOneWidget);
@@ -351,14 +355,16 @@ void main() {
 
     testWidgets(
         'SearchMode.browseCatalog -> ProductInfoCardSheet -> CustomNumpadSheet adds '
-        'ingredient, closes modal, and calls onAddedFromCatalog', (tester) async {
+        'ingredient, closes modal, and calls onAddedFromCatalog',
+        (tester) async {
       tester.view.physicalSize = const Size(390, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final storage = _MemStorage();
-      await tester.pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
+      await tester
+          .pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Справочник'));
@@ -368,9 +374,9 @@ void main() {
       await tester.tap(find.text('Картофель').first);
       await tester.pumpAndSettle();
       expect(find.byType(ProductInfoCardSheet), findsOneWidget);
-      expect(find.text('Добавить в расчет'), findsOneWidget);
+      expect(find.text('Добавить в блюдо'), findsOneWidget);
 
-      await tester.tap(find.text('Добавить в расчет'));
+      await tester.tap(find.text('Добавить в блюдо'));
       await tester.pumpAndSettle();
       expect(find.byType(CustomNumpadSheet), findsOneWidget);
 
@@ -426,7 +432,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('heat-process')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(HeatProcess.boil.label).last);
+      await tester.tap(find.text(HeatProcess.boil.titleLabel).last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Отмена'));
       await tester.pumpAndSettle();
@@ -437,7 +443,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('heat-process')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(HeatProcess.boil.label).last);
+      await tester.tap(find.text(HeatProcess.boil.titleLabel).last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Применить'));
       await tester.pumpAndSettle();
@@ -456,10 +462,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const ValueKey('portion-preset-200')));
+      await tester
+          .ensureVisible(find.byKey(const ValueKey('portion-preset-200')));
       await tester.tap(find.byKey(const ValueKey('portion-preset-200')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Порция 200 г:'), findsOneWidget);
+      expect(find.text('Порция 200\u00A0г'), findsOneWidget);
       final portionField = tester.widget<TextFormField>(
         find.byKey(const ValueKey('portion-grams')),
       );
@@ -488,9 +495,10 @@ void main() {
       );
       storage._draft = draft;
 
-      await tester.pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage, repo: repo));
+      await tester.pumpWidget(
+          _wrapWithHost(const HomeScreen(), storage: storage, repo: repo));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Продолжить'));
+      await tester.tap(find.byKey(const ValueKey('active-draft-card')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Добавить продукт'));
@@ -510,7 +518,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('search-filters-btn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Все базы').last);
+      await tester.tap(find.textContaining('Все базы').last);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('filters-apply-btn')));
       await tester.pumpAndSettle();
@@ -611,7 +619,8 @@ void main() {
     });
   });
 
-  group('v1.2 polish: custom products, filters, yield numpad & inspector portion',
+  group(
+      'v1.2 polish: custom products, filters, yield numpad & inspector portion',
       () {
     test('CustomProductsRepository roundtrips custom products atomically',
         () async {
@@ -673,11 +682,13 @@ void main() {
         ),
       ];
 
-      await tester.pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
+      await tester
+          .pumpWidget(_wrapWithHost(const HomeScreen(), storage: storage));
       await tester.pumpAndSettle();
 
       // Search saved dishes.
-      await tester.tap(find.byKey(const ValueKey('home-library-search-toggle')));
+      await tester
+          .tap(find.byKey(const ValueKey('home-library-search-toggle')));
       await tester.pumpAndSettle();
       await tester.enterText(
           find.byKey(const ValueKey('home-library-search')), 'Пюре');
@@ -727,7 +738,8 @@ void main() {
         title: 'Пюре',
         process: HeatProcess.boil,
         ingredients: const [
-          Ingredient(id: 'i-1', product: _potato, weightGrams: 250, isGross: true),
+          Ingredient(
+              id: 'i-1', product: _potato, weightGrams: 250, isGross: true),
         ],
         createdAt: DateTime(2026),
         updatedAt: DateTime(2026),
@@ -738,7 +750,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const ValueKey('yield-numpad-btn')));
+      await tester.tap(find.byKey(const ValueKey('actual-yield')));
       await tester.pumpAndSettle();
       expect(find.byType(SimpleGramsNumpadSheet), findsOneWidget);
 
@@ -765,9 +777,10 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.tap(find.byKey(const ValueKey('inspector-portion-preset-250')));
+      await tester
+          .tap(find.byKey(const ValueKey('inspector-portion-preset-250')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Порция 250 г:'), findsOneWidget);
+      expect(find.text('Порция 250\u00A0г'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -800,7 +813,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Продолжить'));
+      await tester.tap(find.byKey(const ValueKey('active-draft-card')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Добавить продукт'));
       await tester.pumpAndSettle();
@@ -849,7 +862,10 @@ void main() {
       await tester.enterText(find.byKey(const ValueKey('custom-carbs')), '5');
       await tester.pump();
       expect(
-        tester.widget<TextField>(find.byKey(const ValueKey('custom-kcal'))).controller?.text,
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('custom-kcal')))
+            .controller
+            ?.text,
         '306,0',
       );
       await tester.ensureVisible(find.byKey(const ValueKey('custom-save-btn')));

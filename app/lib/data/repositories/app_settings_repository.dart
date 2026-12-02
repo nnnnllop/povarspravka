@@ -7,29 +7,36 @@ import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// Пользовательские настройки оформления и тактильного отклика.
+import '../../core/calculation/models/heat_process.dart';
+
+/// Пользовательские настройки оформления, тактильного отклика и расчёта.
 class AppSettings {
   final ThemeMode themeMode;
   final bool hapticsEnabled;
+  final HeatProcess defaultProcess;
 
   const AppSettings({
     this.themeMode = ThemeMode.system,
     this.hapticsEnabled = true,
+    this.defaultProcess = HeatProcess.cold,
   });
 
   AppSettings copyWith({
     ThemeMode? themeMode,
     bool? hapticsEnabled,
+    HeatProcess? defaultProcess,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      defaultProcess: defaultProcess ?? this.defaultProcess,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'themeMode': themeMode.name,
         'hapticsEnabled': hapticsEnabled,
+        'defaultProcess': defaultProcess.name,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -42,7 +49,15 @@ class AppSettings {
     final haptics = json['hapticsEnabled'] is bool
         ? json['hapticsEnabled'] as bool
         : true;
-    return AppSettings(themeMode: mode, hapticsEnabled: haptics);
+    final procRaw = json['defaultProcess'];
+    final defaultProcess = procRaw is String
+        ? HeatProcess.fromJsonName(procRaw)
+        : HeatProcess.cold;
+    return AppSettings(
+      themeMode: mode,
+      hapticsEnabled: haptics,
+      defaultProcess: defaultProcess,
+    );
   }
 }
 

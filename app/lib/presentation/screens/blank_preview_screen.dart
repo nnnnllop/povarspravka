@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,7 +40,9 @@ class BlankPreviewScreen extends ConsumerStatefulWidget {
 class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
   static const double _minScale = 0.2;
   static const double _maxScale = 2.5;
-  static const double _baseDocWidth = 758.0;
+  // Точная сумма 10 колонок _BlankPreviewDocument:
+  // 32 + 230 + 72 + 62*6 + 114 = 820 dp.
+  static const double _baseDocWidth = 820.0;
 
   final _transform = TransformationController();
   double _scale = 1;
@@ -59,9 +63,18 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
     super.dispose();
   }
 
+  /// Фактический 2D-масштаб матрицы InteractiveViewer (без оси Z = 1.0,
+  /// из-за которой getMaxScaleOnAxis() всегда возвращал >= 1.0 при уменьшении).
+  double _matrixScale(Matrix4 m) {
+    final sx = math.sqrt(
+      m.storage[0] * m.storage[0] + m.storage[1] * m.storage[1],
+    );
+    return sx > 0 ? sx : 1.0;
+  }
+
   void _onTransform() {
-    final next = _transform.value.getMaxScaleOnAxis();
-    if ((next - _scale).abs() > 0.01 && mounted) {
+    final next = _matrixScale(_transform.value);
+    if ((next - _scale).abs() > 0.005 && mounted) {
       setState(() => _scale = next);
     }
   }
@@ -105,8 +118,6 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
         viewportHeight: _viewerHeight,
       );
 
-  void _resetZoom() => _applyScale(_fitScale);
-
   Future<void> _run(Future<void> Function() action,
       {String failure = 'Не удалось экспортировать'}) async {
     if (_busy) return;
@@ -132,6 +143,8 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
     final calc = ref.watch(calculationResultProvider);
     final canExport = calc != null;
     final p = Palette.of(context);
+    final compactExport = AppLayout.isNarrow(MediaQuery.sizeOf(context).width) ||
+        AppLayout.isLargeText(MediaQuery.textScalerOf(context).scale(1.0));
 
     return Scaffold(
       backgroundColor: p.canvas,
@@ -143,13 +156,32 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.ios_share_rounded),
-            tooltip:
-                canExport ? 'Экспорт' : 'Сначала исправьте ошибку расчёта',
-            onPressed:
-                (_busy || !canExport) ? null : () => _showExportSheet(dish),
-          ),
+          if (compactExport)
+            IconButton(
+              key: const ValueKey('blank-export-btn'),
+              icon: const Icon(Icons.ios_share_rounded),
+              tooltip:
+                  canExport ? 'Экспорт' : 'Сначала исправьте ошибку расчёта',
+              onPressed:
+                  (_busy || !canExport) ? null : () => _showExportSheet(dish),
+            )
+          else
+            Tooltip(
+              message:
+                  canExport ? 'Экспорт' : 'Сначала исправьте ошибку расчёта',
+              child: TextButton.icon(
+                key: const ValueKey('blank-export-btn'),
+                onPressed:
+                    (_busy || !canExport) ? null : () => _showExportSheet(dish),
+                style: TextButton.styleFrom(
+                  foregroundColor: p.accent,
+                  minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+                ),
+                icon: const Icon(Icons.ios_share_rounded, size: IconSizes.btn),
+                label: const Text('Экспорт'),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.print_rounded),
             tooltip: canExport
@@ -166,9 +198,8 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
         builder: (context) {
           final media = MediaQuery.sizeOf(context);
           final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-          final compactBanner = AppLayout.isCompactBlankBar(media.width);
           final stackModeBanner =
-              textScale > 1.35 || compactBanner;
+              textScale > 1.15 || AppLayout.isNarrow(media.width);
           final modeIcon = Icon(
             dish.blankMode == BlankMode.photoCross
                 ? Icons.grid_on_rounded
@@ -178,8 +209,10 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
           );
 
           final docScale = MediaQuery.textScalerOf(context).scale(9.5) / 9.5;
+          // 40 dp padding документа + 2 dp рамка листа + 4 dp запас под рамку таблицы
+          // + Space.x4 * 2 внешние поля вокруг листа.
           final docOuterWidth =
-              _baseDocWidth * docScale + 40.0 + Space.x4 * 2;
+              _baseDocWidth * docScale + 46.0 + Space.x4 * 2;
 
           final modeBannerContent = Padding(
             padding: const EdgeInsets.symmetric(
@@ -198,10 +231,22 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              'Режим: ${dish.blankMode.displayName}',
-                              style: AppTypography.bodySm
-                                  .copyWith(color: p.inkSecondary),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    dish.blankMode.shortName,
+                                    style: AppTypography.bodySm
+                                        .copyWith(color: p.inkSecondary),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  size: IconSizes.md,
+                                  color: p.inkSecondary,
+                                ),
+                              ],
                             ),
                             Text(
                               pluralIngredients(dish.ingredients.length),
@@ -223,22 +268,30 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
                       modeIcon,
                       const SizedBox(width: Space.x2),
                       Expanded(
-                        child: Text(
-                          'Режим: ${dish.blankMode.displayName}',
-                          style: AppTypography.bodySm
-                              .copyWith(color: p.inkSecondary),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                dish.blankMode.shortName,
+                                style: AppTypography.bodySm
+                                    .copyWith(color: p.inkSecondary),
+                              ),
+                            ),
+                            const SizedBox(width: Space.x2),
+                            Flexible(
+                              child: Text(
+                                pluralIngredients(dish.ingredients.length),
+                                style: AppTypography.numSm
+                                    .copyWith(color: p.inkSecondary),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: Space.x2),
-                      Flexible(
-                        child: Text(
-                          pluralIngredients(dish.ingredients.length),
-                          style: AppTypography.numSm
-                              .copyWith(color: p.inkSecondary),
-                        ),
-                      ),
-                      const SizedBox(width: Space.x2),
-                      Icon(Icons.tune_rounded,
+                      Icon(Icons.arrow_drop_down_rounded,
                           size: IconSizes.btn, color: p.accent),
                     ],
                   ),
@@ -278,7 +331,6 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
                         color: p.canvas,
                         alignment: Alignment.topCenter,
                         child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(Space.x4),
                           child: AppContentFrame(
                             child: CalcErrorBanner(
                               detail: ref.watch(calculationErrorProvider),
@@ -367,11 +419,19 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
                       textAlign: TextAlign.center,
                       style: AppTypography.numSm.copyWith(color: p.inkSecondary),
                     );
+                    final isFit = (_scale - _fitScale).abs() < 0.03;
                     final resetBtn = TextButton.icon(
-                      onPressed: calc == null ? null : _resetZoom,
-                      icon: const Icon(Icons.fit_screen_rounded,
-                          size: IconSizes.btn),
-                      label: const Text('По размеру'),
+                      key: const ValueKey('blank-zoom-fit-btn'),
+                      onPressed: calc == null
+                          ? null
+                          : () => _applyScale(isFit ? 1.0 : _fitScale),
+                      icon: Icon(
+                        isFit
+                            ? Icons.zoom_in_map_rounded
+                            : Icons.fit_screen_rounded,
+                        size: IconSizes.btn,
+                      ),
+                      label: Text(isFit ? '100\u202F%' : 'По ширине'),
                     );
 
                     if (twoRows) {
@@ -552,7 +612,7 @@ class _BlankPreviewScreenState extends ConsumerState<BlankPreviewScreen> {
                   contentPadding: EdgeInsets.zero,
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                   title: Text(
-                    'Печатать название в заголовке бланка',
+                    'Название в шапке бланка',
                     style: AppTypography.bodySm.copyWith(color: p.ink),
                   ),
                   value: dish.showTitleInExport,

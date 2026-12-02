@@ -219,7 +219,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Продолжить'));
+      await tester.tap(find.byKey(const ValueKey('active-draft-card')));
       await tester.pumpAndSettle();
       expect(find.byType(RecipeEditorScreen), findsOneWidget);
 
@@ -233,7 +233,7 @@ void main() {
       expect(handled, isTrue);
       expect(find.byType(RecipeEditorScreen), findsOneWidget,
           reason: 'экран не закрывается без решения повара');
-      expect(find.text('Не сохранять изменения?'), findsOneWidget);
+      expect(find.text('Сохранить изменения перед выходом?'), findsOneWidget);
       expect(find.text('Сохранить и выйти'), findsOneWidget);
       expect(find.textContaining('несохранённые правки'), findsOneWidget);
     });

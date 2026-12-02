@@ -12,14 +12,15 @@ import 'package:flutter/material.dart';
 /// либо 3:1 для интерактивных границ (1.4.11).
 class AppColors {
   // ─── Основа: тёплый приборный холст и шалфейный акцент ───────────────────
-  static const canvas = Color(0xFFF2F2EF); // тёплый матовый фон экранов
+  static const canvas = Color(0xFFECEEEB); // контрастный матовый фон экранов
   static const surface = Color(0xFFFFFFFF); // сгруппированные карточки и шиты
-  static const surfaceSunken = Color(0xFFE7E7E2); // утопленные поля и клавиши
+  static const surfaceSunken = Color(0xFFE3E5E0); // утопленные поля и клавиши
 
   static const canvasDark = Color(0xFF0B0C0E);
   static const surfaceDark = Color(0xFF17191D);
   static const surfaceSunkenDark = Color(0xFF101215);
   static const surfaceRaisedDark = Color(0xFF1F2228);
+  static const dockSecondaryDark = Color(0xFF232830);
 
   // ─── Приборная плита (Hero / Readout / Меню) ─────────────────────────────
   static const slab = Color(0xFF15171A);

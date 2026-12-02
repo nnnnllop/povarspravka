@@ -8,6 +8,7 @@ import 'package:povarspravka/core/theme/app_theme.dart';
 import 'package:povarspravka/data/repositories/dish_storage_repository.dart';
 import 'package:povarspravka/presentation/providers/dish_provider.dart';
 import 'package:povarspravka/presentation/screens/recipe_editor_screen.dart';
+import 'package:povarspravka/presentation/widgets/swipe_delete_tile.dart';
 import 'culinary_logic_test.dart' show beet, fixture;
 
 void main() {
@@ -50,22 +51,35 @@ void main() {
     }
     await tester.pumpWidget(ProviderScope(
         overrides: [dishProvider.overrideWith((ref) => n)],
-        child: MaterialApp(theme: AppTheme.light, home: const RecipeEditorScreen())));
+        child: MaterialApp(
+            theme: AppTheme.light, home: const RecipeEditorScreen())));
     await tester.pumpAndSettle();
     for (var i = 0; i < 5; i++) {
-      final card = find.byType(Dismissible).first;
-      await tester.ensureVisible(card);
-      await tester.dragFrom(tester.getTopLeft(card) + const Offset(20, 10),
-          const Offset(-500, 0));
+      final firstId = n.state.ingredients.first.id;
+      final anyCard = find.byType(SwipeDeleteTile);
+      if (anyCard.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(anyCard, 200,
+            scrollable: find.byType(Scrollable).first);
+      }
+      final card = anyCard.first;
+      // Bring the card into the viewport above the fixed bottom dock.
+      await Scrollable.ensureVisible(tester.element(card), alignment: 0.2);
+      await tester.pumpAndSettle();
+      expect(card.hitTestable(), findsOneWidget);
+      await tester.drag(card, const Offset(-140, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('swipe-delete-$firstId')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(n.state.ingredients, hasLength(4 - i));
     }
     expect(n.state.ingredients, isEmpty);
     expect(n.state.effectiveYieldGrams, 0);
     expect(find.text('Выход готового блюда: 0 г'), findsOneWidget);
     await n.flushPendingSaves();
   });
-  testWidgets('MEGA new dish: five UI swipes leave an empty recipe without weight',
+  testWidgets(
+      'MEGA new dish: five UI swipes leave an empty recipe without weight',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -78,24 +92,32 @@ void main() {
     }
     await tester.pumpWidget(ProviderScope(
         overrides: [dishProvider.overrideWith((ref) => n)],
-        child: MaterialApp(theme: AppTheme.light, home: const RecipeEditorScreen())));
+        child: MaterialApp(
+            theme: AppTheme.light, home: const RecipeEditorScreen())));
     await tester.pumpAndSettle();
     expect(find.text('Укажите вес готового блюда'), findsOneWidget,
-        reason: 'новый расчёт не подставляет сумму нетто вместо веса готового блюда');
+        reason:
+            'новый расчёт не подставляет сумму нетто вместо веса готового блюда');
     for (var i = 0; i < 5; i++) {
-      final card = find.byType(Dismissible).first;
+      final firstId = n.state.ingredients.first.id;
       // Поле веса и подсказка нового расчёта видны всегда — список
       // может начинаться ниже края экрана 390×844, прокручиваем к нему.
-      final anyCard = find.byType(Dismissible);
+      final anyCard = find.byType(SwipeDeleteTile);
       if (anyCard.evaluate().isEmpty) {
         await tester.scrollUntilVisible(anyCard, 200,
             scrollable: find.byType(Scrollable).first);
       }
-      await tester.ensureVisible(card);
-      await tester.dragFrom(tester.getTopLeft(card) + const Offset(20, 10),
-          const Offset(-500, 0));
+      final card = anyCard.first;
+      // Bring the card into the viewport above the fixed bottom dock.
+      await Scrollable.ensureVisible(tester.element(card), alignment: 0.2);
+      await tester.pumpAndSettle();
+      expect(card.hitTestable(), findsOneWidget);
+      await tester.drag(card, const Offset(-140, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('swipe-delete-$firstId')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(n.state.ingredients, hasLength(4 - i));
     }
     expect(n.state.ingredients, isEmpty);
     expect(n.state.effectiveYieldGrams, 0);
@@ -104,7 +126,10 @@ void main() {
       await tester.scrollUntilVisible(noWeight, -200,
           scrollable: find.byType(Scrollable).first);
     }
-    expect(tester.widget<TextField>(noWeight).controller!.text, isEmpty);
+    expect(
+      find.descendant(of: noWeight, matching: find.text('—\u00A0г')),
+      findsOneWidget,
+    );
     await n.flushPendingSaves();
   });
 }

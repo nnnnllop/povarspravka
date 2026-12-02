@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/calculation/calculation_engine.dart';
+import '../../core/calculation/models/blank_mode.dart';
 import '../../core/calculation/models/dish.dart';
 import '../../core/export/export_service.dart';
 import '../../core/theme/app_haptics.dart';
@@ -38,12 +39,20 @@ class BatchExportSheet extends StatefulWidget {
 class _BatchExportSheetState extends State<BatchExportSheet> {
   ExportType? _busyType;
   String? _errorText;
+  BlankMode? _overrideBlankMode;
 
   static String _formatSkippedNames(List<String> names) {
     if (names.length <= 5) return names.join(', ');
     final visible = names.take(5).join(', ');
     final rest = names.length - 5;
     return '$visible и ещё $rest';
+  }
+
+  String _activeBlankModeSummary(List<Dish> dishes) {
+    if (_overrideBlankMode != null) return _overrideBlankMode!.shortName;
+    final modes = {for (final d in dishes) d.blankMode};
+    if (modes.length == 1) return modes.first.shortName;
+    return 'Как в каждом блюде';
   }
 
   @override
@@ -53,7 +62,11 @@ class _BatchExportSheetState extends State<BatchExportSheet> {
     final skippedNames = <String>[];
     for (final d in widget.dishes) {
       if (CalculationEngine.tryCalculate(d) != null) {
-        validDishes.add(d);
+        validDishes.add(
+          _overrideBlankMode != null
+              ? d.copyWith(blankMode: _overrideBlankMode)
+              : d,
+        );
       } else {
         final t = d.title.trim();
         skippedNames.add(t.isEmpty ? 'Блюдо без названия' : t);
@@ -63,11 +76,12 @@ class _BatchExportSheetState extends State<BatchExportSheet> {
     final skippedText = _formatSkippedNames(skippedNames);
     final isBusy = _busyType != null;
     final canExport = validDishes.isNotEmpty && !isBusy;
+    final modeSummary = _activeBlankModeSummary(validDishes);
 
     return AppSheetScaffold(
       title: 'Пакетный экспорт',
-      subtitle: 'Выбрано ${pluralDishes(widget.dishes.length)}. В документ '
-          'войдут сводная таблица КБЖУ и отдельный бланк каждого блюда.',
+      subtitle: 'Выбрано ${pluralDishes(widget.dishes.length)} · '
+          'Режим бланка: $modeSummary.',
       showHandle: true,
       showClose: true,
       maxHeightFactor: 0.85,
@@ -95,6 +109,38 @@ class _BatchExportSheetState extends State<BatchExportSheet> {
               ),
             ),
             const SizedBox(height: Space.x4),
+          ],
+          if (validDishes.isNotEmpty) ...[
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: Space.x2,
+              runSpacing: Space.x1,
+              children: [
+                Text(
+                  'Режим бланков в PDF',
+                  style: AppTypography.caption.copyWith(color: p.inkSecondary),
+                ),
+                TextButton(
+                  key: const ValueKey('batch-blank-mode-toggle'),
+                  onPressed: isBusy
+                      ? null
+                      : () {
+                          AppHaptics.toggle();
+                          setState(() {
+                            final current = _overrideBlankMode ??
+                                validDishes.first.blankMode;
+                            _overrideBlankMode =
+                                current == BlankMode.photoCross
+                                    ? BlankMode.detailed
+                                    : BlankMode.photoCross;
+                          });
+                        },
+                  child: const Text('Сменить режим'),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.x2),
           ],
           FilledButton.icon(
             key: const ValueKey('batch-export-pdf-btn'),
@@ -128,6 +174,12 @@ class _BatchExportSheetState extends State<BatchExportSheet> {
                   : 'Excel (.xlsx) — лист на блюдо',
               textAlign: TextAlign.center,
             ),
+          ),
+          const SizedBox(height: Space.x3),
+          Text(
+            'Экспорт в Word (.docx) доступен для одного блюда из экрана «Бланк».',
+            key: const ValueKey('batch-docx-note'),
+            style: AppTypography.caption.copyWith(color: p.inkMuted),
           ),
         ],
       ),

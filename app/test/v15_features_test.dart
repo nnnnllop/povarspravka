@@ -144,7 +144,8 @@ void main() {
   });
 
   group('v1.5 Core features (#3 batch export, #4 menu, #6 macro balance)', () {
-    test('MacroBalance computes clean 100% sum, zero-energy edge case and ratio',
+    test(
+        'MacroBalance computes clean 100% sum, zero-energy edge case and ratio',
         () {
       final zero = MacroBalance.fromMacros(protein: 0, fat: 0, carbs: 0);
       expect(zero.hasEnergy, isFalse);
@@ -163,7 +164,8 @@ void main() {
       expect(b.ratioLabel, '1 : 1 : 4');
     });
 
-    test('PdfBlankGenerator.generateBatch generates multi-dish PDF and rejects empty list',
+    test(
+        'PdfBlankGenerator.generateBatch generates multi-dish PDF and rejects empty list',
         () async {
       await expectLater(
         PdfBlankGenerator.generateBatch(const []),
@@ -193,9 +195,11 @@ void main() {
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     });
 
-    test('XlsxBlankGenerator.generateBatch creates Summary + unique sanitized dish sheets',
+    test(
+        'XlsxBlankGenerator.generateBatch creates Summary + unique sanitized dish sheets',
         () {
-      expect(() => XlsxBlankGenerator.generateBatch(const []), throwsArgumentError);
+      expect(() => XlsxBlankGenerator.generateBatch(const []),
+          throwsArgumentError);
 
       final longUnsafeTitle =
           '[Овощи/мясо:*?\\:] Очень длинное название блюда для листа Excel №1';
@@ -226,7 +230,8 @@ void main() {
       expect(files.containsKey('xl/worksheets/sheet2.xml'), isTrue);
       expect(files.containsKey('xl/worksheets/sheet3.xml'), isTrue);
 
-      final workbookXml = utf8.decode(files['xl/workbook.xml']!.content as List<int>);
+      final workbookXml =
+          utf8.decode(files['xl/workbook.xml']!.content as List<int>);
       expect(workbookXml, contains('name="Сводка"'));
       expect(workbookXml, contains('(2)'));
 
@@ -247,7 +252,8 @@ void main() {
       expect(summaryXml, contains('ИТОГО по сборнику'));
     });
 
-    test('computeMenuSummary & formatMenuPlainText handle portions and no-yield dishes',
+    test(
+        'computeMenuSummary & formatMenuPlainText handle portions and no-yield dishes',
         () {
       final dYield = Dish.withProcess(
         id: 'm1',
@@ -422,8 +428,10 @@ void main() {
             overrides: [
               dishStorageRepositoryProvider.overrideWithValue(storage),
               productRepositoryProvider.overrideWithValue(_FakeProductRepo()),
-              customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
-              favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
+              customProductsRepositoryProvider
+                  .overrideWithValue(_MemCustomRepo()),
+              favoriteProductsRepositoryProvider
+                  .overrideWithValue(_MemFavRepo()),
             ],
             child: MaterialApp(
               theme: AppTheme.light,
@@ -435,6 +443,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // Enter selection mode via long-press on first dish, then tap second dish.
+      // At 320 dp ×2 the wrapped brand row (R4-03) pushes the library below
+      // the first viewport, so scroll to the dish first.
+      await tester.scrollUntilVisible(
+        find.text('Пюре с маслом'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.longPress(find.text('Пюре с маслом'));
       await tester.pumpAndSettle();
       expect(find.text('Выбрано 1'), findsOneWidget);
@@ -449,14 +465,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Выбрано 2'), findsOneWidget);
 
-      // 1) Open DishComparisonSheet (#5) and switch between На 100 г / На всё блюдо.
+      // 1) Open DishComparisonSheet and switch to the compact whole-dish label.
       await tester.tap(find.byKey(const ValueKey('selection-compare-btn')));
       await tester.pumpAndSettle();
-      expect(find.text('Сравнение блюд'), findsOneWidget);
-      await tester.tap(find.text('На всё блюдо'));
+      final comparisonTitle = find.text('Сравнение');
+      expect(comparisonTitle, findsOneWidget);
+      await tester.tap(find.text('Целиком'));
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(
+              find.byKey(const ValueKey('compare-mode-segmented')),
+            )
+            .selected,
+        {true},
+      );
       expect(tester.takeException(), isNull);
-      Navigator.of(tester.element(find.text('Сравнение блюд'))).pop();
+      Navigator.of(tester.element(comparisonTitle)).pop();
       await tester.pumpAndSettle();
 
       // 2) Open MenuBuilderSheet (#4), increment portion, copy text.
@@ -496,8 +521,10 @@ void main() {
       // 3) Open BatchExportSheet (#3) and verify PDF + Excel buttons exist.
       await tester.tap(find.byKey(const ValueKey('selection-export-btn')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('batch-export-pdf-btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('batch-export-xlsx-btn')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('batch-export-pdf-btn')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('batch-export-xlsx-btn')), findsOneWidget);
       Navigator.of(tester.element(find.text('Пакетный экспорт'))).pop();
       await tester.pumpAndSettle();
 

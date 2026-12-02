@@ -42,8 +42,12 @@ enum HeatProcess {
 
   const HeatProcess(this.label);
 
-  /// Человекочитаемое название способа (UI, бланки, отчёты).
+  /// Человекочитаемое название способа (строчные: бланки, инлайн-подписи).
   final String label;
+
+  /// Название с заглавной буквы для выпадающих списков и заголовков (V26-1, S12-2).
+  String get titleLabel =>
+      label.isEmpty ? label : '${label[0].toUpperCase()}${label.substring(1)}';
 
   /// Старый расчёт по одной тройке на всё блюдо.
   bool get isLegacy => this == HeatProcess.legacy;

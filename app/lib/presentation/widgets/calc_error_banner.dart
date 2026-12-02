@@ -22,7 +22,7 @@ class CalcErrorBanner extends StatelessWidget {
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(Space.x4, Space.x2, Space.x4, Space.x2),
       padding:
-          const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
+          const EdgeInsets.symmetric(horizontal: Space.x2, vertical: Space.x3),
       decoration: BoxDecoration(
         color: p.dangerSoft,
         borderRadius: Radii.cardAll,
@@ -30,22 +30,22 @@ class CalcErrorBanner extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.report_gmailerrorred_rounded, size: 20, color: p.danger),
-          const SizedBox(width: Space.x3),
+          Icon(Icons.report_gmailerrorred_rounded, size: IconSizes.md, color: p.danger),
+          const SizedBox(width: Space.x2),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Проверьте выход и параметры блюда',
+                  'Проверьте параметры блюда',
                   style: AppTypography.bodySm.copyWith(
                     color: p.ink,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
                 if (detail != null && detail!.isNotEmpty) ...[
-                  const SizedBox(height: 2),
+                  const SizedBox(height: Space.x1),
                   Text(
                     detail!,
                     style: AppTypography.caption.copyWith(color: p.inkMuted),

@@ -49,10 +49,12 @@ String readout(WidgetTester tester) {
       .evaluate()
       .where((e) {
     final t = e.widget as Text;
-    return t.data != null && RegExp(r'^[0-9]+(,[0-9]*)?$').hasMatch(t.data!);
+    return t.data != null &&
+        RegExp(r'^[0-9\u00A0 ]+(,[0-9]*)?$').hasMatch(t.data!);
   }).toList();
   expect(candidates, isNotEmpty, reason: 'no readout Text found');
-  String dataOf(Element e) => (e.widget as Text).data!;
+  String dataOf(Element e) =>
+      (e.widget as Text).data!.replaceAll(RegExp(r'[\s\u00A0]+'), '');
   if (candidates.length == 1) return dataOf(candidates.single);
   // Newest child = the one mounted LAST (the outgoing cross-fade child is
   // wrapped in the extra FadeTransition/SlideTransition pair added by

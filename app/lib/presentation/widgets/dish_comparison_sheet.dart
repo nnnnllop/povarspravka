@@ -54,7 +54,8 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
     super.initState();
     _calcA = CalculationEngine.tryCalculate(widget.first);
     _calcB = CalculationEngine.tryCalculate(widget.second);
-    final bothHaveYield = (_calcA?.hasYield ?? false) && (_calcB?.hasYield ?? false);
+    final bothHaveYield =
+        (_calcA?.hasYield ?? false) && (_calcB?.hasYield ?? false);
     _wholeDish = !bothHaveYield;
   }
 
@@ -70,10 +71,11 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final stackRows =
         AppLayout.isNarrow(size.width) || AppLayout.isLargeText(textScale);
+    final tight = AppLayout.isTightSheet(size.height, textScale);
     final firstDish = _swapped ? widget.second : widget.first;
     final secondDish = _swapped ? widget.first : widget.second;
-    final nameA = _dishName(firstDish, 'Блюдо 1');
-    final nameB = _dishName(secondDish, 'Блюдо 2');
+    final nameA = _dishName(firstDish, 'Блюдо без названия');
+    final nameB = _dishName(secondDish, 'Блюдо без названия');
     final a = _swapped ? _calcB : _calcA;
     final b = _swapped ? _calcA : _calcB;
 
@@ -104,10 +106,14 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
           formatted == '0,00') {
         return p.inkSecondary;
       }
-      return p.ink;
+      // Знак остаётся обязательным: цвет не подменяет смысл и не объявляет
+      // рост/снижение нутриента «полезным» или «вредным».
+      return diff > 0 ? p.accent : p.carbs;
     }
 
-    double? pickMetric(CalculationResult? r, double Function(CalculationResult) whole,
+    double? pickMetric(
+        CalculationResult? r,
+        double Function(CalculationResult) whole,
         double Function(CalculationResult) per100) {
       if (r == null) return null;
       if (_wholeDish) return whole(r);
@@ -145,10 +151,10 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
         CalculationEngine.formatKcal,
       ),
       (
-        'Вес готового блюда, г',
+        'Выход, г',
         (a != null && a.hasYield) ? a.yieldGrams : null,
         (b != null && b.hasYield) ? b.yieldGrams : null,
-        CalculationEngine.formatGrams,
+        UiFormat.grams,
       ),
     ];
 
@@ -156,13 +162,15 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
         !_wholeDish && (!(a?.hasYield ?? true) || !(b?.hasYield ?? true));
 
     return AppSheetScaffold(
-      title: 'Сравнение блюд',
-      subtitle: 'Разница показана для второго блюда относительно первого.',
+      title: tight ? 'Сравнение' : 'Сравнение блюд',
+      subtitle: tight ? null : 'Отклонение блюда 2 относительно блюда 1.',
+      softBottomEdge: true,
+      compactTitle: tight,
       showHandle: true,
       showClose: true,
       maxHeightFactor: 0.9,
-      bodyPadding:
-          const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
+      bodyPadding: EdgeInsets.fromLTRB(
+          Space.x4, tight ? Space.x1 : Space.x3, Space.x4, Space.x5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -170,14 +178,16 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
             key: const ValueKey('compare-mode-segmented'),
             showSelectedIcon: false,
             style: AppSegmentedStyle.of(p, compact: true),
-            segments: const [
+            segments: [
               ButtonSegment<bool>(
                 value: false,
-                label: Text('На 100 г'),
+                label:
+                    Text(tight ? 'На 100\u00A0г' : 'На 100 г', softWrap: false),
               ),
               ButtonSegment<bool>(
                 value: true,
-                label: Text('На всё блюдо'),
+                label:
+                    Text(tight ? 'Целиком' : 'На всё блюдо', softWrap: false),
               ),
             ],
             selected: {_wholeDish},
@@ -188,22 +198,6 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
             },
           ),
           const SizedBox(height: Space.x2),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const ValueKey('compare-swap-btn'),
-              onPressed: () {
-                AppHaptics.toggle();
-                setState(() => _swapped = !_swapped);
-              },
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, kMinTapTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Space.x2),
-              ),
-              icon: const Icon(Icons.swap_horiz_rounded, size: IconSizes.btn),
-              label: const Text('Поменять местами'),
-            ),
-          ),
           if (a == null || b == null) ...[
             const SizedBox(height: Space.x2),
             Container(
@@ -237,236 +231,300 @@ class _DishComparisonSheetState extends State<DishComparisonSheet> {
               children: [
                 Text(
                   '1 — $nameA',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTypography.caption.copyWith(
-                    color: p.inkSecondary,
+                    color: p.accent,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: Space.x1),
                 Text(
                   '2 — $nameB',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTypography.caption.copyWith(
-                    color: p.ink,
+                    color: p.carbs,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: Space.x3),
+          SizedBox(height: tight ? Space.x1 : Space.x3),
           GroupedSurface(
             color: p.sunken,
-            padding: const EdgeInsets.all(Space.x4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!stackRows) ...[
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              'Показатель',
-                              style: AppTypography.caption
-                                  .copyWith(color: p.inkMuted),
-                            ),
-                          ),
-                          const SizedBox(width: Space.x2),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              '1 ($nameA)',
-                              textAlign: TextAlign.right,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.caption.copyWith(
-                                color: p.inkSecondary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: Space.x2),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              '2 ($nameB)',
-                              textAlign: TextAlign.right,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.caption.copyWith(
-                                color: p.ink,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: Space.x2),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              'Разница',
-                              textAlign: TextAlign.right,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.caption.copyWith(
-                                color: p.inkSecondary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Divider(color: p.divider, height: Space.x3),
-                    ],
-                    for (var i = 0; i < rows.length; i++) ...[
-                      if (i > 0) Divider(color: p.divider, height: Space.x3),
-                      if (stackRows)
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              rows[i].$1,
-                              style: AppTypography.label.copyWith(color: p.ink),
-                            ),
-                            const SizedBox(height: Space.x1),
-                            Text(
-                              '$nameA: ${fmtVal(rows[i].$2, rows[i].$4)}',
-                              style: AppTypography.numSm
-                                  .copyWith(color: p.inkSecondary),
-                            ),
-                            Text(
-                              '$nameB: ${fmtVal(rows[i].$3, rows[i].$4)} '
-                              '(Δ ${fmtDelta(rows[i].$2, rows[i].$3, rows[i].$4)})',
-                              style: AppTypography.numSm.copyWith(
-                                color: deltaColor(
-                                  rows[i].$2,
-                                  rows[i].$3,
-                                  rows[i].$4,
-                                ),
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        )
-                      else
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                rows[i].$1,
-                                style: AppTypography.bodySm.copyWith(color: p.ink),
-                              ),
-                            ),
-                            const SizedBox(width: Space.x2),
-                            Expanded(
-                              flex: 2,
-                              child: Text(
-                                fmtVal(rows[i].$2, rows[i].$4),
-                                textAlign: TextAlign.right,
-                                style: AppTypography.numSm
-                                    .copyWith(color: p.inkSecondary),
-                              ),
-                            ),
-                            const SizedBox(width: Space.x2),
-                            Expanded(
-                              flex: 2,
-                              child: Text(
-                                fmtVal(rows[i].$3, rows[i].$4),
-                                textAlign: TextAlign.right,
-                                style: AppTypography.numSm.copyWith(
-                                  color: p.ink,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: Space.x2),
-                            Expanded(
-                              flex: 2,
-                              child: Text(
-                                fmtDelta(rows[i].$2, rows[i].$3, rows[i].$4),
-                                textAlign: TextAlign.right,
-                                style: AppTypography.numSm.copyWith(
-                                  color: deltaColor(
-                                    rows[i].$2,
-                                    rows[i].$3,
-                                    rows[i].$4,
-                                  ),
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-              if ((a != null && a.cookedKcal > 0) ||
-                  (b != null && b.cookedKcal > 0)) ...[
-                const SizedBox(height: Space.x3),
-                GroupedSurface(
-                  padding: EdgeInsets.zero,
-                  child: ExpansionTile(
-                    key: const ValueKey('compare-macro-balance-tile'),
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    title: Text(
-                      'Соотношение Б : Ж : У',
-                      style: AppTypography.label.copyWith(color: p.ink),
-                    ),
-                    childrenPadding: const EdgeInsets.fromLTRB(
-                      Space.x3,
-                      0,
-                      Space.x3,
-                      Space.x3,
-                    ),
+            padding: EdgeInsets.all(tight ? Space.x2 : Space.x4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!stackRows) ...[
+                  Row(
                     children: [
-                      if (a != null && a.cookedKcal > 0) ...[
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            nameA,
-                            style: AppTypography.label.copyWith(color: p.ink),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                      Expanded(
+                        flex: 4,
+                        child: Text(
+                          'Показатель',
+                          style:
+                              AppTypography.caption.copyWith(color: p.inkMuted),
+                        ),
+                      ),
+                      const SizedBox(width: Space.x2),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          nameA,
+                          key: const ValueKey('compare-name-a'),
+                          semanticsLabel: 'Первое блюдо: $nameA',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: AppTypography.caption.copyWith(
+                            color: p.accent,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: Space.x2),
-                        MacroBalanceBar(
-                          balance: MacroBalance.fromMacros(
-                            protein: a.cookedProtein,
-                            fat: a.cookedFat,
-                            carbs: a.cookedCarbs,
+                      ),
+                      const SizedBox(width: Space.x2),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          nameB,
+                          key: const ValueKey('compare-name-b'),
+                          semanticsLabel: 'Второе блюдо: $nameB',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: AppTypography.caption.copyWith(
+                            color: p.carbs,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                      ],
-                      if (b != null && b.cookedKcal > 0) ...[
-                        if (a != null && a.cookedKcal > 0)
-                          const SizedBox(height: Space.x3),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            nameB,
-                            style: AppTypography.label.copyWith(color: p.ink),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(width: Space.x2),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          'Разница',
+                          textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.caption.copyWith(
+                            color: p.inkSecondary,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: Space.x2),
-                        MacroBalanceBar(
-                          balance: MacroBalance.fromMacros(
-                            protein: b.cookedProtein,
-                            fat: b.cookedFat,
-                            carbs: b.cookedCarbs,
-                          ),
-                        ),
-                      ],
+                      ),
                     ],
                   ),
-                ),
+                  Divider(color: p.divider, height: Space.x3),
+                ],
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                        color: p.divider, height: tight ? Space.x10 : Space.x3),
+                  if (stackRows)
+                    Column(
+                      key: ValueKey('compare-metric-$i'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          rows[i].$1,
+                          style: AppTypography.label.copyWith(color: p.ink),
+                        ),
+                        const SizedBox(height: Space.x1),
+                        if (tight)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: [
+                                  Text(
+                                      '1:\u00A0${fmtVal(rows[i].$2, rows[i].$4)}',
+                                      style: AppTypography.numSm
+                                          .copyWith(color: p.inkSecondary)),
+                                  const SizedBox(width: Space.x2),
+                                  Text(
+                                      '2:\u00A0${fmtVal(rows[i].$3, rows[i].$4)}',
+                                      style: AppTypography.numSm.copyWith(
+                                          color: p.ink,
+                                          fontWeight: FontWeight.w700)),
+                                  const SizedBox(width: Space.x2),
+                                  Text(
+                                      'Δ\u00A0${fmtDelta(rows[i].$2, rows[i].$3, rows[i].$4)}',
+                                      style: AppTypography.numSm.copyWith(
+                                          color: deltaColor(rows[i].$2,
+                                              rows[i].$3, rows[i].$4))),
+                                ],
+                              ),
+                            ),
+                          )
+                        else
+                          Wrap(
+                            spacing: Space.x2,
+                            runSpacing: Space.x1,
+                            children: [
+                              Text('1:\u00A0${fmtVal(rows[i].$2, rows[i].$4)}',
+                                  style: AppTypography.numSm
+                                      .copyWith(color: p.inkSecondary)),
+                              Text('2:\u00A0${fmtVal(rows[i].$3, rows[i].$4)}',
+                                  style: AppTypography.numSm.copyWith(
+                                      color: p.ink,
+                                      fontWeight: FontWeight.w700)),
+                              Text(
+                                  'Δ\u00A0${fmtDelta(rows[i].$2, rows[i].$3, rows[i].$4)}',
+                                  style: AppTypography.numSm.copyWith(
+                                    color: deltaColor(
+                                        rows[i].$2, rows[i].$3, rows[i].$4),
+                                  )),
+                            ],
+                          ),
+                      ],
+                    )
+                  else
+                    Row(
+                      key: ValueKey('compare-metric-$i'),
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          flex: 4,
+                          child: Text(
+                            rows[i].$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.bodySm.copyWith(color: p.ink),
+                          ),
+                        ),
+                        const SizedBox(width: Space.x2),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            fmtVal(rows[i].$2, rows[i].$4),
+                            textAlign: TextAlign.right,
+                            style: AppTypography.numSm
+                                .copyWith(color: p.inkSecondary),
+                          ),
+                        ),
+                        const SizedBox(width: Space.x2),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            fmtVal(rows[i].$3, rows[i].$4),
+                            textAlign: TextAlign.right,
+                            style: AppTypography.numSm.copyWith(
+                              color: p.ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: Space.x2),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            fmtDelta(rows[i].$2, rows[i].$3, rows[i].$4),
+                            textAlign: TextAlign.right,
+                            style: AppTypography.numSm.copyWith(
+                              color: deltaColor(
+                                rows[i].$2,
+                                rows[i].$3,
+                                rows[i].$4,
+                              ),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ],
-            ],
+            ),
           ),
-        );
+          SizedBox(height: stackRows && !tight ? Space.x8 : Space.x2),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('compare-swap-btn'),
+              onPressed: () {
+                AppHaptics.toggle();
+                setState(() => _swapped = !_swapped);
+              },
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, kMinTapTarget),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+              ),
+              icon: const Icon(Icons.swap_horiz_rounded, size: IconSizes.btn),
+              label: const Text('Поменять местами'),
+            ),
+          ),
+          if ((a != null && a.cookedKcal > 0) ||
+              (b != null && b.cookedKcal > 0)) ...[
+            const SizedBox(height: Space.x3),
+            GroupedSurface(
+              padding: EdgeInsets.zero,
+              child: ExpansionTile(
+                key: const ValueKey('compare-macro-balance-tile'),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                title: Text(
+                  'Соотношение Б : Ж : У',
+                  style: AppTypography.label.copyWith(color: p.ink),
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(
+                  Space.x3,
+                  0,
+                  Space.x3,
+                  Space.x3,
+                ),
+                children: [
+                  if (a != null && a.cookedKcal > 0) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '1 — $nameA',
+                        key: const ValueKey('compare-balance-name-1'),
+                        style: AppTypography.label.copyWith(color: p.ink),
+                      ),
+                    ),
+                    const SizedBox(height: Space.x2),
+                    MacroBalanceBar(
+                      balance: MacroBalance.fromMacros(
+                        protein: a.cookedProtein,
+                        fat: a.cookedFat,
+                        carbs: a.cookedCarbs,
+                      ),
+                    ),
+                  ],
+                  if (b != null && b.cookedKcal > 0) ...[
+                    if (a != null && a.cookedKcal > 0)
+                      const SizedBox(height: Space.x3),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '2 — $nameB',
+                        key: const ValueKey('compare-balance-name-2'),
+                        style: AppTypography.label.copyWith(color: p.ink),
+                      ),
+                    ),
+                    const SizedBox(height: Space.x2),
+                    MacroBalanceBar(
+                      balance: MacroBalance.fromMacros(
+                        protein: b.cookedProtein,
+                        fat: b.cookedFat,
+                        carbs: b.cookedCarbs,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }

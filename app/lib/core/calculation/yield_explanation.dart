@@ -27,9 +27,9 @@ class YieldExplanation {
     if (!changed) return 'Вес равен сумме нетто';
     final factor = concentration.toStringAsFixed(2).replaceAll('.', ',');
     if (delta > 0) {
-      return '+${CalculationEngine.formatGrams(delta)} г жидкости · плотность ×$factor';
+      return 'Привес +${CalculationEngine.formatGrams(delta)} г · коэфф. выхода $factor';
     }
-    return '−${CalculationEngine.formatGrams(-delta / rawGrams * 100)}\u202F% массы · концентрация ×$factor';
+    return 'Уварка −${CalculationEngine.formatGrams(-delta / rawGrams * 100)}\u202F% · коэфф. выхода $factor';
   }
 
   String get description {
@@ -46,6 +46,6 @@ class YieldExplanation {
     if (delta > 0) {
       return 'Расчёт предполагает добавление воды или жидкости без БЖУ: плотность на 100 г снижена до ×$factor. Бульон, молоко или масло добавляйте отдельными ингредиентами.';
     }
-    return 'Расчёт предполагает потерю влаги при готовке: плотность на 100 г выросла до ×$factor. Новые нутриенты не появляются — КБЖУ всего блюда не меняется.';
+    return 'Расчёт предполагает потерю влаги при готовке: плотность на 100 г выросла до ×$factor. Новые нутриенты не появляются, поэтому КБЖУ всего блюда не меняется.';
   }
 }

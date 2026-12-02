@@ -4,6 +4,7 @@ import '../../core/calculation/calculation_math.dart';
 import '../../core/calculation/models/calculation_result.dart';
 import '../../core/theme/app_space.dart';
 import '../../core/theme/app_typography.dart';
+import 'readable_layout.dart';
 
 /// Мягкое неблокирующее предупреждение (A3-INPUT-01), когда указанный выход
 /// меньше массы Б/Ж/У после тепловой обработки и расчёт на 100 г превысил 100 г.
@@ -25,29 +26,25 @@ class YieldDensityWarning extends StatelessWidget {
         color: p.warningSoft,
         borderRadius: Radii.fieldAll,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: Space.x1),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        title: FirstLineIconText(
+          icon: Icon(Icons.warning_amber_rounded,
+              size: IconSizes.btn, color: p.warning),
+          text: 'Выход меньше массы БЖУ',
+          style: AppTypography.label.copyWith(color: p.warning),
+        ),
+        subtitle: Text(
+          'Выход ${CalculationEngine.formatGrams(result.yieldGrams)}\u00A0г · БЖУ ${CalculationEngine.formatMacro(cookedMacroMass)}\u00A0г',
+          style: AppTypography.caption.copyWith(color: p.inkSecondary),
+        ),
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: Space.x1),
-            child: Icon(
-              Icons.warning_amber_rounded,
-              size: IconSizes.btn,
-              color: p.warning,
-            ),
-          ),
-          const SizedBox(width: Space.x2),
-          Expanded(
-            child: Text(
-              'Вес готового блюда (${CalculationEngine.formatGrams(result.yieldGrams)} г) '
-              'меньше массы Б/Ж/У после готовки (${CalculationEngine.formatMacro(cookedMacroMass)} г): '
-              'значения на 100 г превышают 100 г. Вес сохранён как введено — '
-              'проверьте вес готового блюда.',
-              style: AppTypography.bodySm.copyWith(
-                color: p.warning,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          Text(
+            'Значения на 100\u00A0г превышают 100\u00A0г. Вес сохранён как введено. Проверьте вес готового блюда.',
+            style: AppTypography.bodySm.copyWith(color: p.ink),
           ),
         ],
       ),

@@ -53,7 +53,7 @@ void main() {
       expect(errs, isEmpty, reason: 'unexpected frame exception at $size');
       expect(find.byType(ErrorWidget), findsNothing);
       expect(
-        find.text('Проверьте выход и параметры блюда'),
+        find.text('Проверьте параметры блюда'),
         findsOneWidget,
       );
     });
@@ -73,7 +73,7 @@ void main() {
       expect(errs, isEmpty, reason: 'unexpected frame exception at $size');
       expect(find.byType(ErrorWidget), findsNothing);
       expect(
-        find.text('Проверьте выход и параметры блюда'),
+        find.text('Проверьте параметры блюда'),
         findsNothing,
       );
     });

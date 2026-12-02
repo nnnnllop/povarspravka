@@ -212,9 +212,10 @@ void main() {
       expect(find.byType(ErrorWidget), findsNothing,
           reason: 'a bad dish must never produce a red screen');
       expect(find.byType(CalcErrorBanner), findsOneWidget);
-      expect(find.text('Проверьте выход и параметры блюда'), findsOneWidget);
+      expect(find.text('Проверьте параметры блюда'), findsOneWidget);
       // The editor is still usable: the ingredient count header is rendered.
-      expect(find.textContaining('Ингредиенты · 1'), findsOneWidget);
+      expect(find.text('Ингредиенты'), findsOneWidget);
+      expect(find.bySemanticsLabel('Ингредиенты · 1'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

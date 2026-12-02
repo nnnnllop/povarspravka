@@ -164,28 +164,32 @@ class Palette {
       isDark ? AppColors.warningSoftDark : AppColors.warningSoft;
   Color get success => isDark ? AppColors.successDark : AppColors.success;
 
-  /// Тёмная графитовая приборная плита (Hero / Readout / Меню).
-  Color get slab => isDark ? AppColors.slabDark : AppColors.slab;
-  Color get slabInk => isDark ? AppColors.slabInkDark : AppColors.slabInk;
+  /// Дисплеи следуют выбранной теме: светлая Sage-поверхность / тёмная плита.
+  Color get slab => isDark ? AppColors.slabDark : AppColors.surface;
+  Color get slabInk => isDark ? AppColors.slabInkDark : AppColors.ink;
   Color get slabSecondary =>
-      isDark ? AppColors.slabSecondaryDark : AppColors.slabSecondary;
-  Color get slabEdge => isDark ? AppColors.slabEdgeDark : AppColors.slabEdge;
+      isDark ? AppColors.slabSecondaryDark : AppColors.inkSecondary;
+  Color get slabEdge => isDark ? AppColors.slabEdgeDark : AppColors.borderStatic;
   Color get slabSurface =>
-      isDark ? AppColors.slabSurfaceDark : AppColors.slabSurface;
+      isDark ? AppColors.slabSurfaceDark : AppColors.accentSoft;
   Color get signal => isDark ? AppColors.signalDark : AppColors.signal;
   Color get sheetHandle =>
       isDark ? AppColors.sheetHandleDark : AppColors.sheetHandle;
 
-  /// Цвета акцента, статусов и полосы нутриентов на тёмной приборной плите (AA >= 4.5).
-  Color get slabProtein => AppColors.proteinDark;
-  Color get slabFat => AppColors.fatDark;
-  Color get slabCarbs => AppColors.carbsDark;
-  Color get slabAccent => AppColors.accentDark;
-  Color get slabDanger => AppColors.dangerDark;
-  Color get slabWarning => AppColors.warningDark;
+  /// Контрастные акценты дисплеев в обеих темах.
+  Color get slabProtein => protein;
+  Color get slabFat => fat;
+  Color get slabCarbs => carbs;
+  Color get slabAccent => accent;
+  Color get slabDanger => danger;
+  Color get slabWarning => warning;
 
   /// Поднятая поверхность для плавающих капсул и кнопок в тёмной теме.
   Color get raised => isDark ? AppColors.surfaceRaisedDark : AppColors.surface;
+
+  /// Вторичная кнопка в нижнем доке: на 1 ступень светлее подложки в тёмной теме.
+  Color get dockSecondarySurface =>
+      isDark ? AppColors.dockSecondaryDark : AppColors.surface;
 
   /// Тень парящего дока (токенизированный цвет вместо сырых литералов).
   List<BoxShadow> get dockShadow => isDark

@@ -575,7 +575,14 @@ void main() {
       await tester.ensureVisible(mergeBtn);
       await tester.tap(mergeBtn);
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('backup-confirm-btn')));
+      await tester.pumpAndSettle();
 
+      // At 320 dp ×2 the wrapped brand row (R4-03) pushes the restored dish
+      // into the list's cache extent, so bring it into the Home viewport.
+      await tester
+          .ensureVisible(find.text('Запеканка из копии', skipOffstage: false));
+      await tester.pumpAndSettle();
       expect(find.text('Запеканка из копии'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -802,7 +809,7 @@ void main() {
       // Reset source pill to Все базы and open searchable category picker (>=8 groups).
       await tester.tap(find.byKey(const ValueKey('search-filters-btn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Все базы'));
+      await tester.tap(find.textContaining('Все базы'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('group-filter-pill')));
       await tester.pumpAndSettle();

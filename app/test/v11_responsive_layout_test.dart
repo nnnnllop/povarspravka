@@ -708,7 +708,7 @@ void main() {
             );
             _assertNoMastersUi(tester, fullTag);
             _assertSingleLineAppBar(tester, vpSize, fullTag);
-            expect(find.text('Продолжить'), findsOneWidget,
+            expect(find.byKey(const ValueKey('active-draft-card')), findsOneWidget,
                 reason: '[$fullTag] non-empty draft card must be shown');
             _assertInteractiveControls(tester, vpSize, fullTag);
             _assertRegionBoundsAndNoOverlap(
@@ -772,18 +772,12 @@ void main() {
                   '[$emptyTag] Editor Scrollable collapsed: ${editorScroll.size}',
             );
             _assertInteractiveControls(tester, vpSize, emptyTag);
-            _assertRegionBoundsAndNoOverlap(
-              tester,
-              vpSize,
-              find.byType(AppBottomBar),
-              '$emptyTag/BottomBar',
-            );
-            _assertButtonPairConsistent(
-              tester,
-              _buttonWithText<OutlinedButton>('Бланк'),
-              _buttonWithText<FilledButton>('Добавить продукт'),
-              emptyTag,
-            );
+            expect(find.byType(AppBottomBar), findsNothing,
+                reason:
+                    '[$emptyTag] empty recipe hides duplicate bottom dock CTA');
+            expect(find.byKey(const ValueKey('empty-state-add-product-btn')),
+                findsOneWidget,
+                reason: '[$emptyTag] empty state must show single primary CTA');
           });
 
           // Наполненный рецепт: несколько ингредиентов + выход + итоги.
@@ -1072,7 +1066,7 @@ void main() {
             _assertButtonPairConsistent(
               tester,
               _iconButtonFor(Icons.zoom_in_rounded),
-              _buttonWithText<TextButton>('По размеру'),
+              find.byKey(const ValueKey('blank-zoom-fit-btn')),
               '$tag/ZoomAndReset',
             );
           });

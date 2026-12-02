@@ -16,8 +16,7 @@ class LossClarityHints {
 
   static const String boilPlantNote =
       'Варка растительных продуктов (овощи, корнеплоды, бобовые, крупы, '
-      'фрукты) считается без слива отвара. При сливе отвара фактические '
-      'потери нутриентов выше.';
+      'фрукты) считается без слива отвара. Слив отвара увеличивает потери.';
 
   static const String stockTransferNote =
       'Бульон — оценочный переход нутриентов в жидкость (гуща не '
@@ -25,11 +24,10 @@ class LossClarityHints {
       'выберите «варка».';
 
   static const String fryFatNote =
-      'При жарке учитывается 50 % добавленного жира (МР 2.3.0419-26): '
-      'в таблице потерь для группы «жиры и масла» указана потеря 50 %.';
+      'При жарке учитывается 50\u00A0% добавленного жира (МР\u00A02.3.0419-26): '
+      'в таблице потерь для группы «жиры и масла» указана потеря 50\u00A0%.';
 
-  static const String overviewBullets =
-      '• $boilPlantNote\n'
+  static const String overviewBullets = '• $boilPlantNote\n'
       '• $stockTransferNote\n'
       '• $fryFatNote';
 

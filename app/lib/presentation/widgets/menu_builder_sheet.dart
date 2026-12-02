@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/calculation/calculation_engine.dart';
 import '../../core/calculation/calculation_math.dart';
@@ -16,6 +17,7 @@ import 'app_sheet.dart';
 import 'custom_numpad.dart';
 import 'instrument_widgets.dart';
 import 'macro_balance_bar.dart';
+import 'readable_layout.dart';
 
 /// Элемент конструктора меню / набора блюд.
 class MenuItemDraft {
@@ -108,8 +110,7 @@ String formatMenuPlainText(List<MenuItemDraft> items, MenuSummary summary) {
   final m = CalculationEngine.formatMacro;
   final k = CalculationEngine.formatKcal;
   final g = CalculationEngine.formatGrams;
-  final buf = StringBuffer()
-    ..writeln('Набор блюд (${items.length}):');
+  final buf = StringBuffer()..writeln('Набор блюд (${items.length}):');
   for (var i = 0; i < items.length; i++) {
     final item = items[i];
     final title = item.dish.title.trim().isEmpty
@@ -243,9 +244,13 @@ class _MenuBuilderSheetState extends State<MenuBuilderSheet> {
       bodyPadding:
           const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
       footer: _items.isNotEmpty
-          ? SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
+          ? Builder(builder: (ctx) {
+              final mq = MediaQuery.of(ctx);
+              final stackFooter = AppLayout.shouldStackActions(
+                mq.size.width,
+                mq.textScaler.scale(1.0),
+              );
+              final copyBtn = FilledButton.icon(
                 key: const ValueKey('menu-copy-text-btn'),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(0, kMinTapTarget),
@@ -260,9 +265,50 @@ class _MenuBuilderSheetState extends State<MenuBuilderSheet> {
                   });
                 },
                 icon: const Icon(Icons.copy_all_rounded, size: IconSizes.btn),
-                label: const Text('Скопировать меню текстом'),
-              ),
-            )
+                label: const Text('Скопировать'),
+              );
+              final shareBtn = OutlinedButton.icon(
+                key: const ValueKey('menu-share-text-btn'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, kMinTapTarget),
+                ),
+                onPressed: () async {
+                  final text = formatMenuPlainText(_items, summary);
+                  try {
+                    await Share.share(text, subject: 'Набор блюд (меню)');
+                  } catch (_) {
+                    await Clipboard.setData(ClipboardData(text: text));
+                    if (!mounted) return;
+                    setState(() {
+                      _noticeText = 'Сводка меню скопирована';
+                    });
+                  }
+                },
+                icon: const Icon(Icons.ios_share_rounded, size: IconSizes.btn),
+                label: const Text('Поделиться'),
+              );
+              if (stackFooter) {
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    copyBtn,
+                    const SizedBox(height: Space.x2),
+                    shareBtn,
+                  ],
+                );
+              }
+              return IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: shareBtn),
+                    const SizedBox(width: Space.x2),
+                    Expanded(child: copyBtn),
+                  ],
+                ),
+              );
+            })
           : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -301,8 +347,8 @@ class _MenuBuilderSheetState extends State<MenuBuilderSheet> {
                   Expanded(
                     child: Text(
                       'Учтены целиком (вес готового блюда не указан): $noYieldSummary.',
-                      style: AppTypography.caption
-                          .copyWith(color: p.inkSecondary),
+                      style:
+                          AppTypography.caption.copyWith(color: p.inkSecondary),
                     ),
                   ),
                 ],
@@ -314,199 +360,239 @@ class _MenuBuilderSheetState extends State<MenuBuilderSheet> {
             InstrumentSlab(
               key: const ValueKey('menu-total-card'),
               padding: const EdgeInsets.all(Space.x4),
-                  child: Column(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const SignalDot(size: 6),
+                      const SizedBox(width: Space.x2),
+                      Expanded(
+                        child: Text(
+                          summary.totalGrams > 0 &&
+                                  !summary.hasWholeDishWithoutYield
+                              ? 'Итого по меню (${g(summary.totalGrams)} г)'
+                              : 'Итого по меню',
+                          style: AppTypography.label.copyWith(color: p.slabInk),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.x2),
+                  Wrap(
+                    spacing: Space.x4,
+                    runSpacing: Space.x2,
+                    children: [
+                      InlineMacroCell(
+                        type: NutrientType.protein,
+                        label: 'Белки',
+                        value: m(summary.totalProtein),
+                        unit: 'г',
+                        stacked: true,
+                        onDarkSlab: true,
+                      ),
+                      InlineMacroCell(
+                        type: NutrientType.fat,
+                        label: 'Жиры',
+                        value: m(summary.totalFat),
+                        unit: 'г',
+                        stacked: true,
+                        onDarkSlab: true,
+                      ),
+                      InlineMacroCell(
+                        type: NutrientType.carbs,
+                        label: 'Углеводы',
+                        value: m(summary.totalCarbs),
+                        unit: 'г',
+                        stacked: true,
+                        onDarkSlab: true,
+                      ),
+                      InlineMacroCell(
+                        type: NutrientType.kcal,
+                        label: 'Энергия',
+                        value: k(summary.totalKcal),
+                        unit: 'ккал',
+                        stacked: true,
+                        onDarkSlab: true,
+                      ),
+                    ],
+                  ),
+                  if (summary.balance.hasEnergy) ...[
+                    const SizedBox(height: Space.x3),
+                    MacroBalanceBar(
+                      key: const ValueKey('menu-macro-balance'),
+                      balance: summary.balance,
+                      onDarkSlab: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: Space.x3),
+            for (var i = 0; i < _items.length; i++) ...[
+              if (i > 0) Divider(color: p.divider, height: Space.x4),
+              Builder(
+                builder: (context) {
+                  final item = _items[i];
+                  final title = item.dish.title.trim().isEmpty
+                      ? 'Блюдо без названия'
+                      : item.dish.title.trim();
+                  final macros = item.macros;
+                  final yieldRounded =
+                      CalculationMath.round1(item.calc.yieldGrams);
+                  return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          const SignalDot(size: 6),
-                          const SizedBox(width: Space.x2),
-                          Expanded(
-                            child: Text(
-                              summary.totalGrams > 0 &&
-                                      !summary.hasWholeDishWithoutYield
-                                  ? 'Итого по меню (${g(summary.totalGrams)} г)'
-                                  : 'Итого по меню',
-                              style:
-                                  AppTypography.label.copyWith(color: p.slabInk),
+                      Text(
+                        title,
+                        style: AppTypography.body.copyWith(
+                          color: p.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: Space.x1),
+                      DefaultTextStyle(
+                        style:
+                            AppTypography.numSm.copyWith(color: p.inkSecondary),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: Space.x2,
+                              runSpacing: Space.x1,
+                              children: [
+                                Text(item.usesWholeDish
+                                    ? 'Целое блюдо'
+                                    : '${g(item.portionGrams)}\u00A0г'),
+                                Text('${k(macros.kcal)}\u00A0ккал'),
+                              ],
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: Space.x1),
+                            AtomicReadouts(
+                              [
+                                'Б\u00A0${CalculationEngine.formatMacro(macros.protein)}\u00A0г',
+                                'Ж\u00A0${CalculationEngine.formatMacro(macros.fat)}\u00A0г',
+                                'У\u00A0${CalculationEngine.formatMacro(macros.carbs)}\u00A0г',
+                              ],
+                              style: AppTypography.numSm
+                                  .copyWith(color: p.inkSecondary),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: Space.x2),
-                      Wrap(
-                        spacing: Space.x4,
-                        runSpacing: Space.x2,
-                        children: [
-                          InlineMacroCell(
-                            type: NutrientType.protein,
-                            label: 'Белки',
-                            value: m(summary.totalProtein),
-                            unit: 'г',
-                            stacked: true,
-                            onDarkSlab: true,
+                      if (!item.usesWholeDish) ...[
+                        const SizedBox(height: Space.x2),
+                        Row(
+                          children: [
+                            IconButton(
+                              key: ValueKey('menu-dec-${item.dish.id}'),
+                              tooltip: 'Уменьшить на 50 г',
+                              onPressed: () => _setPortion(
+                                i,
+                                math.max(1.0, item.portionGrams - 50),
+                              ),
+                              icon: Icon(
+                                Icons.remove_circle_outline_rounded,
+                                color: p.inkSecondary,
+                              ),
+                            ),
+                            Expanded(
+                              child: InkWell(
+                                key: ValueKey('menu-portion-${item.dish.id}'),
+                                borderRadius: Radii.fieldAll,
+                                onTap: () {
+                                  FocusManager.instance.primaryFocus?.unfocus();
+                                  showModalBottomSheet<void>(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    useSafeArea: true,
+                                    showDragHandle:
+                                        MediaQuery.sizeOf(context).height >=
+                                            460,
+                                    backgroundColor: p.surface,
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: Radii.sheetTop,
+                                    ),
+                                    builder: (_) => SimpleGramsNumpadSheet(
+                                      title: title,
+                                      subtitle:
+                                          'Порция (выход блюда ${UiFormat.grams(yieldRounded)} г)',
+                                      initialGrams: item.portionGrams,
+                                      minGrams: 1.0,
+                                      maxGrams: 9999999.0,
+                                      onConfirm: (grams) =>
+                                          _setPortion(i, grams),
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: kMinTapTarget,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: Space.x2,
+                                    vertical: Space.x1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.sunken,
+                                    borderRadius: Radii.fieldAll,
+                                    border: Border.all(color: p.borderStatic),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          'Порция · ${UiFormat.grams(item.portionGrams)} г',
+                                          textAlign: TextAlign.center,
+                                          style: AppTypography.numSm.copyWith(
+                                            color: p.ink,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: Space.x1),
+                                      Icon(
+                                        Icons.edit_outlined,
+                                        size: IconSizes.xs,
+                                        color: p.accent,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: ValueKey('menu-inc-${item.dish.id}'),
+                              tooltip: 'Увеличить на 50 г',
+                              onPressed: () =>
+                                  _setPortion(i, item.portionGrams + 50),
+                              icon: Icon(
+                                Icons.add_circle_outline_rounded,
+                                color: p.accent,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: Space.x1),
+                          child: Text(
+                            'Шаг − / + : 50 г · нажмите на порцию для точного ввода',
+                            textAlign: TextAlign.center,
+                            style: AppTypography.caption
+                                .copyWith(color: p.inkMuted),
                           ),
-                          InlineMacroCell(
-                            type: NutrientType.fat,
-                            label: 'Жиры',
-                            value: m(summary.totalFat),
-                            unit: 'г',
-                            stacked: true,
-                            onDarkSlab: true,
-                          ),
-                          InlineMacroCell(
-                            type: NutrientType.carbs,
-                            label: 'Углеводы',
-                            value: m(summary.totalCarbs),
-                            unit: 'г',
-                            stacked: true,
-                            onDarkSlab: true,
-                          ),
-                          InlineMacroCell(
-                            type: NutrientType.kcal,
-                            label: 'Энергия',
-                            value: k(summary.totalKcal),
-                            unit: 'ккал',
-                            stacked: true,
-                            onDarkSlab: true,
-                          ),
-                        ],
-                      ),
-                      if (summary.balance.hasEnergy) ...[
-                        const SizedBox(height: Space.x3),
-                        MacroBalanceBar(
-                          key: const ValueKey('menu-macro-balance'),
-                          balance: summary.balance,
-                          onDarkSlab: true,
                         ),
                       ],
                     ],
-                  ),
-                ),
-                const SizedBox(height: Space.x3),
-                for (var i = 0; i < _items.length; i++) ...[
-                  if (i > 0) Divider(color: p.divider, height: Space.x4),
-                  Builder(
-                    builder: (context) {
-                      final item = _items[i];
-                      final title = item.dish.title.trim().isEmpty
-                          ? 'Блюдо без названия'
-                          : item.dish.title.trim();
-                      final macros = item.macros;
-                      final yieldRounded =
-                          CalculationMath.round1(item.calc.yieldGrams);
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            title,
-                            style: AppTypography.body.copyWith(
-                              color: p.ink,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: Space.x1),
-                          Text(
-                            item.usesWholeDish
-                                ? 'Целое блюдо (вес не указан) · '
-                                    '${UiFormat.macrosWithUnits(macros.protein, macros.fat, macros.carbs)} · '
-                                    '${k(macros.kcal)} ккал'
-                                : '${g(item.portionGrams)} г · '
-                                    '${UiFormat.macrosWithUnits(macros.protein, macros.fat, macros.carbs)} · '
-                                    '${k(macros.kcal)} ккал',
-                            style: AppTypography.numSm
-                                .copyWith(color: p.inkSecondary),
-                          ),
-                          if (!item.usesWholeDish) ...[
-                            const SizedBox(height: Space.x2),
-                            Row(
-                              children: [
-                                IconButton(
-                                  key: ValueKey('menu-dec-${item.dish.id}'),
-                                  tooltip: 'Уменьшить на 50 г',
-                                  onPressed: () => _setPortion(
-                                    i,
-                                    math.max(1.0, item.portionGrams - 50),
-                                  ),
-                                  icon: Icon(
-                                    Icons.remove_circle_outline_rounded,
-                                    color: p.inkSecondary,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: InkWell(
-                                    key: ValueKey('menu-portion-${item.dish.id}'),
-                                    borderRadius: Radii.fieldAll,
-                                    onTap: () {
-                                      FocusManager.instance.primaryFocus
-                                          ?.unfocus();
-                                      showModalBottomSheet<void>(
-                                        context: context,
-                                        isScrollControlled: true,
-                                        useSafeArea: true,
-                                        showDragHandle:
-                                            MediaQuery.sizeOf(context).height >=
-                                                460,
-                                        backgroundColor: p.surface,
-                                        shape: const RoundedRectangleBorder(
-                                          borderRadius: Radii.sheetTop,
-                                        ),
-                                        builder: (_) => SimpleGramsNumpadSheet(
-                                          title: title,
-                                          subtitle:
-                                              'Порция (выход блюда ${g(yieldRounded)} г)',
-                                          initialGrams: item.portionGrams,
-                                          minGrams: 1.0,
-                                          maxGrams: 9999999.0,
-                                          onConfirm: (grams) =>
-                                              _setPortion(i, grams),
-                                        ),
-                                      );
-                                    },
-                                    child: Container(
-                                      constraints: const BoxConstraints(
-                                        minHeight: kMinTapTarget,
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: Space.x2,
-                                        vertical: Space.x1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: p.sunken,
-                                        borderRadius: Radii.fieldAll,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Text(
-                                        'Порция · ${g(item.portionGrams)} г',
-                                        textAlign: TextAlign.center,
-                                        style: AppTypography.numSm.copyWith(
-                                          color: p.ink,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                IconButton(
-                                  key: ValueKey('menu-inc-${item.dish.id}'),
-                                  tooltip: 'Увеличить на 50 г',
-                                  onPressed: () =>
-                                      _setPortion(i, item.portionGrams + 50),
-                                  icon: Icon(
-                                    Icons.add_circle_outline_rounded,
-                                    color: p.accent,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      );
-                    },
-                  ),
-                ],
+                  );
+                },
+              ),
+            ],
           ],
         ],
       ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/calculation/calculation_engine.dart';
@@ -14,6 +16,7 @@ import '../providers/dish_provider.dart';
 import '../providers/search_provider.dart';
 import '../widgets/app_buttons.dart';
 import '../widgets/app_sheet.dart';
+import '../widgets/readable_layout.dart';
 import '../widgets/custom_numpad.dart';
 import '../widgets/custom_product_form_sheet.dart';
 
@@ -108,19 +111,31 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
   static const String _allSourcesValue = 'all';
 
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _listScrollCtrl = ScrollController();
   late final SearchNotifier _searchNotifier;
   bool _didResetOnExit = false;
   String? _lastAddedSummary;
   int? _invalidProductId;
+  String? _activeAlphaLetter;
+  Timer? _alphaDebounce;
 
   bool get _isReplaceMode => widget.mode == SearchMode.replaceIngredient;
   bool get _resetsFiltersOnExit => widget.mode != SearchMode.browseCatalog;
+
+  void _onListScroll() {
+    if (!_listScrollCtrl.hasClients) return;
+    final pos = _listScrollCtrl.position;
+    if (pos.pixels >= pos.maxScrollExtent - 300) {
+      _searchNotifier.loadMore();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _searchNotifier = ref.read(searchProvider.notifier);
     _searchCtrl.text = ref.read(searchProvider).query;
+    _listScrollCtrl.addListener(_onListScroll);
     final defaultIsDish =
         widget.mode == SearchMode.browseCatalog ? null : false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -131,6 +146,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
 
   @override
   void dispose() {
+    _alphaDebounce?.cancel();
+    _listScrollCtrl.removeListener(_onListScroll);
     if (!_didResetOnExit && _resetsFiltersOnExit) {
       _didResetOnExit = true;
       Future.microtask(() {
@@ -144,6 +161,7 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
       });
     }
     _searchCtrl.dispose();
+    _listScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -187,6 +205,13 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
       ingredientsByProductId.putIfAbsent(ing.product.id, () => []).add(ing);
     }
 
+    final isUnfilteredBrowse =
+        searchState.query.trim().isEmpty && searchState.selectedGroupId == null;
+    final hasChoices = effectiveOnlyFavorites
+        ? filteredFavorites.isNotEmpty
+        : searchState.results.isNotEmpty ||
+            (isUnfilteredBrowse &&
+                (recentProducts.isNotEmpty || filteredFavorites.isNotEmpty));
     final listContent = _buildListContent(
       context,
       p: p,
@@ -241,7 +266,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                           ],
                         ),
                       ),
-                    if (!shortLandscape) _buildFilterStrip(context, p, isCatalog),
+                    if (!shortLandscape)
+                      _buildFilterStrip(context, p, isCatalog),
                     Divider(height: 1, color: p.divider),
                     Container(
                       width: double.infinity,
@@ -251,8 +277,9 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                         vertical: Space.x1,
                       ),
                       child: Text(
-                        'КБЖУ в списке указано на 100 г продукта (по формуле 4/9/4)',
-                        style: AppTypography.caption.copyWith(color: p.inkMuted),
+                        'КБЖУ на 100\u00A0г · формула\u00A04/9/4',
+                        style:
+                            AppTypography.caption.copyWith(color: p.inkMuted),
                       ),
                     ),
                     if (shortLandscape)
@@ -269,7 +296,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                     else
                       Expanded(child: listContent),
                     if (widget.mode == SearchMode.pickForRecipe)
-                      _buildFooterDock(context, p, dish.ingredients.length),
+                      _buildFooterDock(context, p, dish.ingredients.length,
+                          hasChoices: hasChoices),
                   ],
                 ),
               ),
@@ -282,7 +310,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
 
   Widget _buildTopSearchBar(BuildContext context, Palette p, bool isCatalog) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x4, Space.x1),
+      padding:
+          const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x4, Space.x1),
       child: Row(
         children: [
           IconButton(
@@ -306,11 +335,7 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
               },
               decoration: InputDecoration(
                 isDense: true,
-                hintText: _isReplaceMode
-                    ? 'Выберите новый продукт…'
-                    : (isCatalog
-                        ? 'Поиск в справочнике…'
-                        : 'Картофель, масло, курица…'),
+                hintText: _isReplaceMode ? 'Новый продукт' : 'Найти продукт',
                 prefixIcon: Icon(
                   Icons.search_rounded,
                   size: IconSizes.md,
@@ -366,43 +391,73 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
         (searchState.selectedGroupId != null ? 1 : 0) +
         (onlyFav ? 1 : 0);
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    return Padding(
       padding: const EdgeInsets.fromLTRB(Space.x4, 0, Space.x4, Space.x1),
       child: Row(
         children: [
-          if (isCatalog) ...[
-            _FilterPill(
-              label: 'Все',
-              selected: selectedIsDish == null,
-              palette: p,
-              onTap: () {
-                AppHaptics.toggle();
-                ref.read(searchProvider.notifier).setIsDishFilter(null);
-              },
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(right: Space.x1),
+              child: Row(
+                children: [
+                  _FilterPill(
+                    key: const ValueKey('search-type-all'),
+                    label: 'Все',
+                    selected: selectedIsDish == null,
+                    compact: true,
+                    palette: p,
+                    onTap: () {
+                      AppHaptics.toggle();
+                      ref.read(searchProvider.notifier).setIsDishFilter(null);
+                    },
+                  ),
+                  const SizedBox(width: Space.x1),
+                  _FilterPill(
+                    label: 'Продукты',
+                    selected: selectedIsDish == false,
+                    compact: true,
+                    palette: p,
+                    onTap: () {
+                      AppHaptics.toggle();
+                      ref.read(searchProvider.notifier).setIsDishFilter(false);
+                    },
+                  ),
+                  const SizedBox(width: Space.x1),
+                  _FilterPill(
+                    label: 'Готовые',
+                    selected: selectedIsDish == true,
+                    compact: true,
+                    palette: p,
+                    onTap: () {
+                      AppHaptics.toggle();
+                      ref.read(searchProvider.notifier).setIsDishFilter(true);
+                    },
+                  ),
+                  if (favCount > 0 || isCatalog) ...[
+                    const SizedBox(width: Space.x1),
+                    _FilterPill(
+                      key: const ValueKey('search-type-favorites'),
+                      label: favCount > 0 ? '★ Избранное · $favCount' : '★ Избранное',
+                      selected: onlyFav,
+                      compact: true,
+                      palette: p,
+                      onTap: () {
+                        AppHaptics.toggle();
+                        ref.read(searchProvider.notifier).toggleOnlyFavorites();
+                      },
+                    ),
+                  ],
+                ],
+              ),
             ),
-            const SizedBox(width: Space.x2),
-          ],
-          _FilterPill(
-            label: 'Продукты',
-            selected: selectedIsDish == false,
-            palette: p,
-            onTap: () {
-              AppHaptics.toggle();
-              ref.read(searchProvider.notifier).setIsDishFilter(false);
-            },
           ),
-          const SizedBox(width: Space.x2),
-          _FilterPill(
-            label: 'Готовые',
-            selected: selectedIsDish == true,
-            palette: p,
-            onTap: () {
-              AppHaptics.toggle();
-              ref.read(searchProvider.notifier).setIsDishFilter(true);
-            },
+          Container(
+            width: 1,
+            height: Space.x6,
+            margin: const EdgeInsets.symmetric(horizontal: Space.x2),
+            color: p.divider,
           ),
-          const SizedBox(width: Space.x2),
           _FilterPill(
             key: const ValueKey('search-filters-btn'),
             label: activeExtraCount > 0
@@ -410,6 +465,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                 : 'Фильтры',
             trailingIcon: Icons.tune_rounded,
             selected: activeExtraCount > 0,
+            outlined: true,
+            compact: true,
             palette: p,
             onTap: () => _openFiltersSheet(context),
           ),
@@ -452,9 +509,66 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
               st.selectedGroupId != null ||
               (st.onlyFavorites && favCount > 0);
 
+          final totalSources =
+              counts.skurikhin + counts.bls + counts.supplement + counts.custom;
+          final sourceCells = <Widget>[
+            _FilterPill(
+              label: totalSources > 0
+                  ? 'Все базы · ${_spaced(totalSources)}'
+                  : 'Все базы',
+              selected: st.selectedSource == null,
+              expand: true,
+              palette: p,
+              onTap: () {
+                AppHaptics.toggle();
+                sheetRef
+                    .read(searchProvider.notifier)
+                    .setSourceFilter(_allSourcesValue);
+              },
+            ),
+            for (final (code, count) in [
+              ('skurikhin', counts.skurikhin),
+              ('bls', counts.bls),
+              if (counts.supplement > 0) ('supplement', counts.supplement),
+            ])
+              _FilterPill(
+                label: count > 0
+                    ? '${code == 'supplement' ? 'Доп. продукты' : SourceLabel.of(code)} · ${_spaced(count)}'
+                    : (code == 'supplement'
+                        ? 'Доп. продукты'
+                        : SourceLabel.of(code)),
+                selected: st.selectedSource == code,
+                expand: true,
+                palette: p,
+                onTap: () {
+                  AppHaptics.toggle();
+                  sheetRef.read(searchProvider.notifier).setSourceFilter(
+                        st.selectedSource == code ? _allSourcesValue : code,
+                      );
+                },
+              ),
+            if (counts.custom > 0)
+              _FilterPill(
+                key: const ValueKey('custom-source-pill'),
+                label: 'Свои · ${counts.custom}',
+                selected: st.selectedSource == 'custom',
+                expand: true,
+                palette: p,
+                onTap: () {
+                  AppHaptics.toggle();
+                  sheetRef.read(searchProvider.notifier).setSourceFilter(
+                        st.selectedSource == 'custom'
+                            ? _allSourcesValue
+                            : 'custom',
+                      );
+                },
+              ),
+          ];
+
           return AppSheetScaffold(
             title: 'Фильтры справочника',
             showHandle: true,
+            showClose: true,
             maxHeightFactor: 0.85,
             trailing: hasExtra
                 ? TextButton(
@@ -494,94 +608,56 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                   style: AppTypography.label.copyWith(color: p.inkSecondary),
                 ),
                 const SizedBox(height: Space.x2),
-                Wrap(
-                  spacing: Space.x2,
-                  runSpacing: Space.x2,
-                  children: [
-                    _FilterPill(
-                      label: 'Все базы',
-                      selected: st.selectedSource == null,
-                      palette: p,
-                      onTap: () {
-                        AppHaptics.toggle();
-                        sheetRef
-                            .read(searchProvider.notifier)
-                            .setSourceFilter(_allSourcesValue);
-                      },
-                    ),
-                    for (final (code, count) in [
-                      ('skurikhin', counts.skurikhin),
-                      ('bls', counts.bls),
-                      if (counts.supplement > 0)
-                        ('supplement', counts.supplement),
-                    ])
-                      _FilterPill(
-                        label: count > 0
-                            ? '${SourceLabel.of(code)} · ${_spaced(count)}'
-                            : SourceLabel.of(code),
-                        selected: st.selectedSource == code,
-                        palette: p,
-                        onTap: () {
-                          AppHaptics.toggle();
-                          sheetRef.read(searchProvider.notifier).setSourceFilter(
-                                st.selectedSource == code
-                                    ? _allSourcesValue
-                                    : code,
-                              );
-                        },
+                for (var i = 0; i < sourceCells.length; i += 2) ...[
+                  if (i > 0) const SizedBox(height: Space.x2),
+                  Row(
+                    children: [
+                      Expanded(child: sourceCells[i]),
+                      const SizedBox(width: Space.x2),
+                      Expanded(
+                        child: i + 1 < sourceCells.length
+                            ? sourceCells[i + 1]
+                            : const SizedBox.shrink(),
                       ),
-                    if (counts.custom > 0)
-                      _FilterPill(
-                        key: const ValueKey('custom-source-pill'),
-                        label: 'Свои · ${counts.custom}',
-                        selected: st.selectedSource == 'custom',
-                        palette: p,
-                        onTap: () {
-                          AppHaptics.toggle();
-                          sheetRef.read(searchProvider.notifier).setSourceFilter(
-                                st.selectedSource == 'custom'
-                                    ? _allSourcesValue
-                                    : 'custom',
-                              );
-                        },
-                      ),
-                  ],
-                ),
-                if (favCount > 0 || groups.isNotEmpty) ...[
+                    ],
+                  ),
+                ],
+                if (favCount > 0) ...[
                   const SizedBox(height: Space.x4),
                   Text(
-                    'Подборка и категория',
+                    'Подборка',
                     style: AppTypography.label.copyWith(color: p.inkSecondary),
                   ),
                   const SizedBox(height: Space.x2),
-                  Wrap(
-                    spacing: Space.x2,
-                    runSpacing: Space.x2,
-                    children: [
-                      if (favCount > 0)
-                        _FilterPill(
-                          key: const ValueKey('favorites-filter-pill'),
-                          label: '★ Избранное · $favCount',
-                          selected: st.onlyFavorites,
-                          palette: p,
-                          onTap: () {
-                            AppHaptics.toggle();
-                            sheetRef
-                                .read(searchProvider.notifier)
-                                .toggleOnlyFavorites();
-                          },
-                        ),
-                      if (groups.isNotEmpty)
-                        _FilterPill(
-                          key: const ValueKey('group-filter-pill'),
-                          label: selectedGroup?.name ?? 'Категория',
-                          trailingIcon: Icons.expand_more_rounded,
-                          selected: st.selectedGroupId != null,
-                          palette: p,
-                          onTap: () =>
-                              _openGroupPicker(groups, st.selectedGroupId),
-                        ),
-                    ],
+                  _FilterPill(
+                    key: const ValueKey('favorites-filter-pill'),
+                    label: '★ Избранное · $favCount',
+                    selected: st.onlyFavorites,
+                    expand: true,
+                    palette: p,
+                    onTap: () {
+                      AppHaptics.toggle();
+                      sheetRef
+                          .read(searchProvider.notifier)
+                          .toggleOnlyFavorites();
+                    },
+                  ),
+                ],
+                if (groups.isNotEmpty) ...[
+                  const SizedBox(height: Space.x4),
+                  Text(
+                    'Категория продукта',
+                    style: AppTypography.label.copyWith(color: p.inkSecondary),
+                  ),
+                  const SizedBox(height: Space.x2),
+                  _FilterPill(
+                    key: const ValueKey('group-filter-pill'),
+                    label: selectedGroup?.name ?? 'Все категории',
+                    trailingIcon: Icons.expand_more_rounded,
+                    selected: st.selectedGroupId != null,
+                    expand: true,
+                    palette: p,
+                    onTap: () => _openGroupPicker(groups, st.selectedGroupId),
                   ),
                 ],
               ],
@@ -678,7 +754,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
     }
 
     final isUnfilteredBrowse = searchState.query.trim().isEmpty &&
-        searchState.selectedGroupId == null;
+        searchState.selectedGroupId == null &&
+        searchState.activeLetter == null;
     final showFavorites = isUnfilteredBrowse && favoriteProducts.isNotEmpty;
     final showRecent = isUnfilteredBrowse && recentProducts.isNotEmpty;
 
@@ -730,18 +807,25 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
           .where((item) => !pinnedIds.contains(item.id))
           .toList();
       if (remaining.isNotEmpty) {
-        entries.add(_SearchSectionHeader(
-            searchState.selectedIsDish == true ? 'Готовые блюда' : 'Весь справочник'));
+        entries.add(_SearchSectionHeader(searchState.selectedIsDish == true
+            ? 'Готовые блюда'
+            : 'Весь справочник'));
         for (final product in remaining) {
           entries.add(_SearchProductEntry(product));
         }
       }
     } else {
+      if (searchState.activeLetter != null) {
+        entries.add(_SearchLetterBanner(searchState.activeLetter!));
+      }
       for (final product in searchState.results) {
         entries.add(_SearchProductEntry(product));
       }
     }
-    if (searchState.results.length >= 60) {
+    if (searchState.isLoadingMore) {
+      entries.add(const _SearchLoadingMore());
+    } else if (searchState.query.trim().isNotEmpty &&
+        searchState.results.length >= 60) {
       entries.add(const _SearchTruncatedNote());
     }
 
@@ -766,19 +850,158 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: Space.x4),
-      itemCount: entries.length,
-      itemBuilder: (context, idx) => _buildEntry(
-        context,
-        p,
-        entries[idx],
-        favoriteIds: favoriteIds,
-        ingredientsByProductId: ingredientsByProductId,
-        highlightQuery: searchState.query,
-        isCatalog: isCatalog,
-        showTypeBadge: searchState.selectedIsDish == null,
+    final availableLetters = ref.watch(availableLettersProvider).maybeWhen(
+          data: (letters) => letters,
+          orElse: () => const <String>[],
+        );
+    final showAlphaRail = !sliver &&
+        searchState.query.trim().isEmpty &&
+        availableLetters.length >= 3;
+
+    final listWidget = Scrollbar(
+      controller: _listScrollCtrl,
+      child: ListView.builder(
+        controller: _listScrollCtrl,
+        padding: EdgeInsets.fromLTRB(
+          0,
+          0,
+          showAlphaRail ? Space.x6 : 0,
+          Space.x4,
+        ),
+        itemCount: entries.length,
+        itemBuilder: (context, idx) => _buildEntry(
+          context,
+          p,
+          entries[idx],
+          favoriteIds: favoriteIds,
+          ingredientsByProductId: ingredientsByProductId,
+          highlightQuery: searchState.query,
+          isCatalog: isCatalog,
+          showTypeBadge: searchState.selectedIsDish == null,
+        ),
       ),
+    );
+
+    if (!showAlphaRail) return listWidget;
+
+    final railSlots = <String>['↑', ...availableLetters];
+
+    void selectRailSlot(String slot, {required bool immediate}) {
+      final isTop = slot == '↑';
+      final nextBubble = isTop ? null : slot;
+      if (_activeAlphaLetter != nextBubble) {
+        AppHaptics.key();
+        setState(() => _activeAlphaLetter = nextBubble);
+      }
+      _alphaDebounce?.cancel();
+      void commit() {
+        if (!mounted) return;
+        _searchNotifier.jumpToLetter(isTop ? null : slot).then((_) {
+          if (mounted && _listScrollCtrl.hasClients) {
+            _listScrollCtrl.jumpTo(0);
+          }
+        });
+      }
+
+      if (immediate) {
+        commit();
+      } else {
+        _alphaDebounce = Timer(const Duration(milliseconds: 45), commit);
+      }
+    }
+
+    final currentLetter = _activeAlphaLetter ?? searchState.activeLetter;
+
+    return Stack(
+      children: [
+        listWidget,
+        Positioned(
+          top: Space.x1,
+          bottom: Space.x1,
+          right: Space.x1 / 2,
+          width: Space.x6,
+          child: Semantics(
+            label: 'Быстрый переход по алфавиту',
+            child: LayoutBuilder(
+              builder: (ctx, box) {
+                void handleOffset(double dy, {required bool immediate}) {
+                  if (box.maxHeight <= 0) return;
+                  final idx = ((dy / box.maxHeight) * railSlots.length)
+                      .floor()
+                      .clamp(0, railSlots.length - 1);
+                  selectRailSlot(railSlots[idx], immediate: immediate);
+                }
+
+                return GestureDetector(
+                  key: const ValueKey('catalog-alphabet-scroller'),
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragStart: (d) =>
+                      handleOffset(d.localPosition.dy, immediate: false),
+                  onVerticalDragUpdate: (d) =>
+                      handleOffset(d.localPosition.dy, immediate: false),
+                  onVerticalDragEnd: (_) {
+                    final chosen = _activeAlphaLetter;
+                    setState(() => _activeAlphaLetter = null);
+                    if (chosen != null) {
+                      _alphaDebounce?.cancel();
+                      _searchNotifier.jumpToLetter(chosen).then((_) {
+                        if (mounted && _listScrollCtrl.hasClients) {
+                          _listScrollCtrl.jumpTo(0);
+                        }
+                      });
+                    }
+                  },
+                  onTapDown: (d) =>
+                      handleOffset(d.localPosition.dy, immediate: true),
+                  onTapUp: (_) => setState(() => _activeAlphaLetter = null),
+                  onTapCancel: () => setState(() => _activeAlphaLetter = null),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      for (final slot in railSlots)
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              slot,
+                              style: AppTypography.caption.copyWith(
+                                color: (slot != '↑' && currentLetter == slot)
+                                    ? p.accent
+                                    : p.inkMuted,
+                                fontWeight:
+                                    (slot != '↑' && currentLetter == slot)
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        if (_activeAlphaLetter != null)
+          Center(
+            child: IgnorePointer(
+              child: Container(
+                width: Space.x10 + Space.x4,
+                height: Space.x10 + Space.x4,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: p.accent,
+                  borderRadius: Radii.cardAll,
+                ),
+                child: Text(
+                  _activeAlphaLetter!,
+                  style: AppTypography.title.copyWith(color: p.onAccent),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
@@ -804,7 +1027,7 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
             ),
             const SizedBox(height: Space.x1),
             Text(
-              'Проверьте написание или сбросьте фильтр по базе',
+              'Проверьте запрос или сбросьте фильтры.',
               textAlign: TextAlign.center,
               style: AppTypography.bodySm.copyWith(color: p.inkMuted),
             ),
@@ -849,7 +1072,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
   }) {
     if (entry is _SearchSectionHeader) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x1),
+        padding:
+            const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x1),
         child: Text(
           entry.title,
           style: AppTypography.caption.copyWith(
@@ -859,9 +1083,57 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
         ),
       );
     }
+    if (entry is _SearchLetterBanner) {
+      return Padding(
+        padding:
+            const EdgeInsets.fromLTRB(Space.x4, Space.x2, Space.x4, Space.x1),
+        child: Row(
+          children: [
+            Text(
+              'С буквы «${entry.letter}»',
+              key: const ValueKey('active-letter-banner'),
+              style: AppTypography.label.copyWith(color: p.accent),
+            ),
+            const Spacer(),
+            TextButton(
+              key: const ValueKey('active-letter-reset-btn'),
+              onPressed: () {
+                AppHaptics.toggle();
+                _searchNotifier.jumpToLetter(null).then((_) {
+                  if (mounted && _listScrollCtrl.hasClients) {
+                    _listScrollCtrl.jumpTo(0);
+                  }
+                });
+              },
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, kMinTapTarget),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+              ),
+              child: Text(
+                'К началу',
+                style: AppTypography.caption.copyWith(color: p.inkSecondary),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (entry is _SearchLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.all(Space.x4),
+        child: Center(
+          child: SizedBox(
+            width: Space.x5,
+            height: Space.x5,
+            child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+          ),
+        ),
+      );
+    }
     if (entry is _SearchTruncatedNote) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x2),
+        padding:
+            const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x2),
         child: Text(
           'Показаны первые 60 — уточните запрос или выберите категорию',
           textAlign: TextAlign.center,
@@ -877,7 +1149,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
         ? const <Ingredient>[]
         : (ingredientsByProductId[product.id] ?? const <Ingredient>[]);
     final alreadyInDish = existingList.isNotEmpty;
-    final singleExisting = existingList.length == 1 ? existingList.single : null;
+    final singleExisting =
+        existingList.length == 1 ? existingList.single : null;
 
     final String? inDishBadgeText;
     if (!alreadyInDish) {
@@ -898,13 +1171,19 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
     }
 
     final showInvalidInline = !valid && _invalidProductId == product.id;
+    final largeText =
+        AppLayout.isLargeText(MediaQuery.textScalerOf(context).scale(1));
+    final subtitleStyle = AppTypography.caption.copyWith(
+      color: valid ? p.inkMuted : p.danger,
+    );
 
+    final sourceText = product.sourceLabel;
     final subtitle = valid
         ? '${CalculationEngine.formatKcal(UiFormat.productKcal(product))} ккал · '
-            'Б ${CalculationEngine.formatMacro(product.protein)} · '
-            'Ж ${CalculationEngine.formatMacro(product.fat)} · '
-            'У ${CalculationEngine.formatMacro(product.carbs)} · '
-            '${product.sourceLabel}'
+            'Б\u00A0${CalculationEngine.formatMacro(product.protein)}\u00A0г · '
+            'Ж\u00A0${CalculationEngine.formatMacro(product.fat)}\u00A0г · '
+            'У\u00A0${CalculationEngine.formatMacro(product.carbs)}\u00A0г · '
+            '${sourceText.replaceAll(' ', '\u00A0')}'
         : isCatalog
             ? 'Нет корректных данных БЖУ · нажмите для просмотра'
             : 'Нет корректных данных БЖУ · только для справки';
@@ -936,8 +1215,7 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
               }
             },
             child: ConstrainedBox(
-              constraints:
-                  const BoxConstraints(minHeight: Space.minRowHeight),
+              constraints: const BoxConstraints(minHeight: Space.minRowHeight),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(
                     Space.x4, Space.x2, Space.x1, Space.x2),
@@ -965,7 +1243,10 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                               _HighlightedProductName(
                                 name: product.name,
                                 query: highlightQuery,
-                                baseStyle: AppTypography.body.copyWith(
+                                baseStyle: (largeText
+                                        ? AppTypography.caption
+                                        : AppTypography.body)
+                                    .copyWith(
                                   color: valid ? p.ink : p.inkSecondary,
                                   fontWeight: FontWeight.w500,
                                 ),
@@ -981,12 +1262,25 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                                     color: p.accentSoft,
                                     borderRadius: Radii.chipAll,
                                   ),
-                                  child: Text(
-                                    inDishBadgeText,
-                                    style: AppTypography.caption.copyWith(
-                                      color: p.accent,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.check_circle_rounded,
+                                        size: IconSizes.xs,
+                                        color: p.accent,
+                                      ),
+                                      const SizedBox(width: Space.x1),
+                                      Flexible(
+                                        child: Text(
+                                          inDishBadgeText,
+                                          style: AppTypography.caption.copyWith(
+                                            color: p.accent,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               if (showTypeBadge && product.isDishOnly)
@@ -994,41 +1288,146 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                             ],
                           ),
                           const SizedBox(height: Space.x1),
-                          Text(
-                            subtitle,
-                            style: AppTypography.caption.copyWith(
-                              color: valid ? p.inkMuted : p.danger,
+                          if (largeText && valid) ...[
+                            Wrap(
+                              spacing: Space.x2,
+                              runSpacing: Space.x1,
+                              children: [
+                                Text(
+                                  '${CalculationEngine.formatKcal(UiFormat.productKcal(product))} ккал',
+                                  style: subtitleStyle,
+                                ),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Row(
+                                    key:
+                                        ValueKey('search-macros-${product.id}'),
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (final value in [
+                                        'Б ${CalculationEngine.formatMacro(product.protein)} г',
+                                        'Ж ${CalculationEngine.formatMacro(product.fat)} г',
+                                        'У ${CalculationEngine.formatMacro(product.carbs)} г',
+                                      ]) ...[
+                                        if (!value.startsWith('Б'))
+                                          Text(' · ', style: subtitleStyle),
+                                        Text(value,
+                                            style: subtitleStyle,
+                                            softWrap: false),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                      subtitle
+                                          .substring(
+                                              subtitle.lastIndexOf('· ') + 2)
+                                          .replaceAll(' ', ' '),
+                                      key: ValueKey(
+                                          'search-source-${product.id}'),
+                                      style: subtitleStyle),
+                                ),
+                                if (isCatalog)
+                                  Icon(Icons.chevron_right_rounded,
+                                      size: IconSizes.md, color: p.inkMuted)
+                                else
+                                  IconButton(
+                                    tooltip: 'Сведения о продукте',
+                                    icon: Icon(Icons.info_outline_rounded,
+                                        size: IconSizes.md, color: p.inkMuted),
+                                    onPressed: () => _openProductInfoCard(
+                                        product,
+                                        existing: singleExisting),
+                                  ),
+                              ],
+                            ),
+                          ] else if (valid)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Wrap(
+                                  spacing: Space.x2,
+                                  runSpacing: Space.x1,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      '${CalculationEngine.formatKcal(UiFormat.productKcal(product))} ккал',
+                                      style: AppTypography.caption.copyWith(
+                                        color: p.ink,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Б\u00A0${CalculationEngine.formatMacro(product.protein)}\u00A0г · '
+                                      'Ж\u00A0${CalculationEngine.formatMacro(product.fat)}\u00A0г · '
+                                      'У\u00A0${CalculationEngine.formatMacro(product.carbs)}\u00A0г',
+                                      style: subtitleStyle,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: Space.x1),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: Space.x2,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.sunken,
+                                    borderRadius: Radii.chipAll,
+                                  ),
+                                  child: Text(
+                                    sourceText,
+                                    style: AppTypography.caption.copyWith(
+                                      color: p.sourceInk,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            Text(subtitle,
+                                style: subtitleStyle,
+                                maxLines: largeText ? null : 2,
+                                overflow:
+                                    largeText ? null : TextOverflow.ellipsis),
                         ],
                       ),
                     ),
-                    if (isCatalog)
+                    if (!largeText && isCatalog)
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: Space.x2),
                         child: Icon(
                           Icons.chevron_right_rounded,
                           size: IconSizes.md,
                           color: p.inkMuted,
                         ),
                       )
-                    else
-                      IconButton(
-                        tooltip: 'Сведения о продукте',
-                        constraints: const BoxConstraints(
-                          minWidth: kMinTapTarget,
-                          minHeight: kMinTapTarget,
-                        ),
-                        icon: Icon(
-                          Icons.info_outline_rounded,
-                          size: IconSizes.md,
-                          color: p.inkMuted,
-                        ),
-                        onPressed: () => _openProductInfoCard(
-                          product,
-                          existing: singleExisting,
+                    else if (!largeText)
+                      Padding(
+                        padding: const EdgeInsets.only(right: Space.x1),
+                        child: IconButton(
+                          tooltip: 'Сведения о продукте',
+                          constraints: const BoxConstraints(
+                            minWidth: kMinTapTarget,
+                            minHeight: kMinTapTarget,
+                          ),
+                          icon: Icon(
+                            Icons.info_outline_rounded,
+                            size: IconSizes.md,
+                            color: p.inkMuted,
+                          ),
+                          onPressed: () => _openProductInfoCard(
+                            product,
+                            existing: singleExisting,
+                          ),
                         ),
                       ),
                   ],
@@ -1039,8 +1438,7 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
         ),
         if (showInvalidInline)
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-                Space.x4, 0, Space.x4, Space.x2),
+            padding: const EdgeInsets.fromLTRB(Space.x4, 0, Space.x4, Space.x2),
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(
@@ -1066,11 +1464,21 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
     );
   }
 
-  Widget _buildFooterDock(
-      BuildContext context, Palette p, int ingredientCount) {
-    final statusText = _lastAddedSummary != null
-        ? _lastAddedSummary!
-        : 'Нажмите на продукт, чтобы указать вес';
+  static String _pluralProducts(int n) {
+    final mod100 = n % 100;
+    final mod10 = n % 10;
+    if (mod100 >= 11 && mod100 <= 14) return '$n продуктов';
+    if (mod10 == 1) return '$n продукт';
+    if (mod10 >= 2 && mod10 <= 4) return '$n продукта';
+    return '$n продуктов';
+  }
+
+  Widget _buildFooterDock(BuildContext context, Palette p, int ingredientCount,
+      {required bool hasChoices}) {
+    final statusText = _lastAddedSummary ??
+        (ingredientCount > 0
+            ? 'Выбрано: ${_pluralProducts(ingredientCount)}'
+            : (hasChoices ? 'Выберите продукт' : null));
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -1078,8 +1486,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
         border: Border(top: BorderSide(color: p.divider)),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-            Space.x4, Space.x2, Space.x4, Space.x2),
+        padding:
+            const EdgeInsets.fromLTRB(Space.x4, Space.x2, Space.x4, Space.x2),
         child: Row(
           children: [
             if (_lastAddedSummary != null) ...[
@@ -1090,22 +1498,24 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
               ),
               const SizedBox(width: Space.x2),
             ],
-            Expanded(
-              child: Text(
-                statusText,
-                style: AppTypography.bodySm.copyWith(
-                  color: _lastAddedSummary != null ? p.ink : p.inkSecondary,
-                  fontWeight: _lastAddedSummary != null
-                      ? FontWeight.w500
-                      : FontWeight.w400,
+            if (statusText != null) ...[
+              Expanded(
+                child: Text(
+                  statusText,
+                  style: AppTypography.bodySm.copyWith(
+                    color: _lastAddedSummary != null ? p.ink : p.inkSecondary,
+                    fontWeight: _lastAddedSummary != null
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                  ),
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
-            ),
-            const SizedBox(width: Space.x3),
+              const SizedBox(width: Space.x3),
+            ] else
+              const Spacer(),
             FilledButton(
-              onPressed: _closeModal,
+              key: const ValueKey('search-done-btn'),
+              onPressed: ingredientCount > 0 ? _closeModal : null,
               child: Text(
                   ingredientCount > 0 ? 'Готово · $ingredientCount' : 'Готово'),
             ),
@@ -1160,17 +1570,18 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
                 });
               }
             : null,
-        onAddAsNewRow: existing != null && widget.mode == SearchMode.pickForRecipe
-            ? (grams, isGross) {
-                confirmed = true;
-                _addToRecipe(
-                  activeProduct,
-                  grams,
-                  isGross,
-                  recentProduct: product,
-                );
-              }
-            : null,
+        onAddAsNewRow:
+            existing != null && widget.mode == SearchMode.pickForRecipe
+                ? (grams, isGross) {
+                    confirmed = true;
+                    _addToRecipe(
+                      activeProduct,
+                      grams,
+                      isGross,
+                      recentProduct: product,
+                    );
+                  }
+                : null,
         onConfirm: (grams, isGross) {
           confirmed = true;
           if (existing != null) {
@@ -1345,14 +1756,19 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
   void _openProductInfoCard(Product product, {Ingredient? existing}) {
     FocusManager.instance.primaryFocus?.unfocus();
     final isCustom = product.source.trim().toLowerCase() == 'custom';
-    final dishTitle = ref.read(dishProvider).title.trim();
-    final String? ctaLabel = _isReplaceMode
-        ? 'Выбрать для замены'
-        : (widget.mode == SearchMode.pickForRecipe &&
-                existing == null &&
-                dishTitle.isNotEmpty
-            ? 'Добавить в «$dishTitle»'
-            : null);
+    final dish = ref.read(dishProvider);
+    final dishTitle = dish.title.trim();
+    final hasActiveDish =
+        dish.ingredients.isNotEmpty || dishTitle.isNotEmpty;
+    final String? resolvedTargetTitle = _isReplaceMode
+        ? null
+        : (widget.mode == SearchMode.browseCatalog
+            ? (hasActiveDish
+                ? (dishTitle.isNotEmpty
+                    ? '«$dishTitle»'
+                    : 'Открытый черновик')
+                : 'Новый расчёт')
+            : (existing == null && dishTitle.isNotEmpty ? dishTitle : null));
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1361,7 +1777,8 @@ class _SearchProductModalState extends ConsumerState<SearchProductModal> {
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) => ProductInfoCardSheet(
         product: product,
-        actionLabel: ctaLabel,
+        actionLabel: _isReplaceMode ? 'Выбрать для замены' : null,
+        targetDishTitle: resolvedTargetTitle,
         onAddAnotherRow:
             widget.mode == SearchMode.pickForRecipe && existing != null
                 ? () {
@@ -1458,10 +1875,22 @@ class _SearchTruncatedNote extends _SearchListEntry {
   const _SearchTruncatedNote();
 }
 
+class _SearchLetterBanner extends _SearchListEntry {
+  final String letter;
+  const _SearchLetterBanner(this.letter);
+}
+
+class _SearchLoadingMore extends _SearchListEntry {
+  const _SearchLoadingMore();
+}
+
 class _FilterPill extends StatelessWidget {
   final String label;
   final IconData? trailingIcon;
   final bool selected;
+  final bool outlined;
+  final bool expand;
+  final bool compact;
   final Palette palette;
   final VoidCallback onTap;
 
@@ -1470,69 +1899,66 @@ class _FilterPill extends StatelessWidget {
     required this.label,
     this.trailingIcon,
     required this.selected,
+    this.outlined = false,
+    this.expand = false,
+    this.compact = false,
     required this.palette,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final bg = selected
+        ? palette.accent
+        : (outlined ? palette.surface : palette.sunken);
+    final overlay = selected
+        ? palette.onAccent.withOpacity(0.16)
+        : palette.ink.withOpacity(palette.isDark ? 0.14 : 0.08);
     return Semantics(
-      button: true,
       selected: selected,
-      child: TactilePress(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: Radii.chipAll,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minWidth: kMinTapTarget,
-                minHeight: kMinTapTarget,
-                maxWidth: 220,
-              ),
-              child: Center(
-                widthFactor: 1,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Space.x3,
-                    vertical: Space.x2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected ? palette.accent : palette.sunken,
-                    borderRadius: Radii.chipAll,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          softWrap: false,
-                          style: AppTypography.label.copyWith(
-                            color: selected
-                                ? palette.onAccent
-                                : palette.inkSecondary,
-                          ),
-                        ),
-                      ),
-                      if (trailingIcon != null) ...[
-                        const SizedBox(width: Space.x1),
-                        Icon(
-                          trailingIcon,
-                          size: IconSizes.xs,
-                          color: selected
-                              ? palette.onAccent
-                              : palette.inkSecondary,
-                        ),
-                      ],
-                    ],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: expand ? double.infinity : 220,
+        ),
+        child: AppPillTap(
+          onTap: onTap,
+          backgroundColor: bg,
+          borderColor: outlined
+              ? (selected ? palette.accent : palette.border)
+              : null,
+          pressOverlayColor: overlay,
+          borderRadius: Radii.chipAll,
+          expand: expand,
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? Space.x2 : Space.x3,
+            vertical: Space.x2,
+          ),
+          child: Row(
+            mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: expand
+                ? MainAxisAlignment.spaceBetween
+                : MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: AppTypography.label.copyWith(
+                    color: selected ? palette.onAccent : palette.inkSecondary,
                   ),
                 ),
               ),
-            ),
+              if (trailingIcon != null) ...[
+                const SizedBox(width: Space.x1),
+                Icon(
+                  trailingIcon,
+                  size: IconSizes.xs,
+                  color: selected ? palette.onAccent : palette.inkSecondary,
+                ),
+              ],
+            ],
           ),
         ),
       ),
@@ -1555,13 +1981,39 @@ class _HighlightedProductName extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final paragraphStyle =
+          DefaultTextStyle.of(context).style.merge(baseStyle);
+      final largeText =
+          AppLayout.isLargeText(MediaQuery.textScalerOf(context).scale(1));
+      final visibleName = largeText
+          ? wordWrappedName(
+              context,
+              name,
+              paragraphStyle.copyWith(fontWeight: FontWeight.w700),
+              constraints.maxWidth)
+          : balancedName(context, name, paragraphStyle, constraints.maxWidth,
+              measureBold: query.trim().isNotEmpty);
+      final child = _highlight(visibleName, largeText: largeText);
+      if (!largeText) return child;
+      final scale = MediaQuery.textScalerOf(context).scale(1) * .9;
+      return MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(scale)),
+        child: child,
+      );
+    });
+  }
+
+  Widget _highlight(String visibleName, {required bool largeText}) {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       return Text(
-        name,
+        visibleName,
         style: baseStyle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+        semanticsLabel: name,
+        maxLines: largeText ? null : 2,
+        overflow: largeText ? null : TextOverflow.ellipsis,
       );
     }
 
@@ -1573,35 +2025,38 @@ class _HighlightedProductName extends StatelessWidget {
         .toList();
     if (tokens.isEmpty) {
       return Text(
-        name,
+        visibleName,
         style: baseStyle,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+        semanticsLabel: name,
+        maxLines: largeText ? null : 2,
+        overflow: largeText ? null : TextOverflow.ellipsis,
       );
     }
 
     final spans = <TextSpan>[];
     var cursor = 0;
-    while (cursor < name.length) {
-      var bestStart = name.length;
+    while (cursor < visibleName.length) {
+      var bestStart = visibleName.length;
       var bestLen = 0;
       for (final tok in tokens) {
         final idx = lowerName.indexOf(tok, cursor);
-        if (idx >= 0 && (idx < bestStart || (idx == bestStart && tok.length > bestLen))) {
+        if (idx >= 0 &&
+            (idx < bestStart || (idx == bestStart && tok.length > bestLen))) {
           bestStart = idx;
           bestLen = tok.length;
         }
       }
       if (bestLen == 0) {
-        spans.add(TextSpan(text: name.substring(cursor), style: baseStyle));
+        spans.add(
+            TextSpan(text: visibleName.substring(cursor), style: baseStyle));
         break;
       }
       if (bestStart > cursor) {
         spans.add(TextSpan(
-            text: name.substring(cursor, bestStart), style: baseStyle));
+            text: visibleName.substring(cursor, bestStart), style: baseStyle));
       }
       spans.add(TextSpan(
-        text: name.substring(bestStart, bestStart + bestLen),
+        text: visibleName.substring(bestStart, bestStart + bestLen),
         style: baseStyle.copyWith(
           color: highlightColor,
           fontWeight: FontWeight.w700,
@@ -1612,8 +2067,9 @@ class _HighlightedProductName extends StatelessWidget {
 
     return Text.rich(
       TextSpan(children: spans),
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+      semanticsLabel: name,
+      maxLines: largeText ? null : 2,
+      overflow: largeText ? null : TextOverflow.ellipsis,
     );
   }
 }
@@ -1659,6 +2115,7 @@ class ProductInfoCardSheet extends ConsumerWidget {
   final VoidCallback? onEditCustom;
   final VoidCallback? onDeleteCustom;
   final String? actionLabel;
+  final String? targetDishTitle;
 
   const ProductInfoCardSheet({
     super.key,
@@ -1668,6 +2125,7 @@ class ProductInfoCardSheet extends ConsumerWidget {
     this.onEditCustom,
     this.onDeleteCustom,
     this.actionLabel,
+    this.targetDishTitle,
   });
 
   @override
@@ -1731,11 +2189,18 @@ class ProductInfoCardSheet extends ConsumerWidget {
       ),
     ];
 
+    final media = MediaQuery.of(context);
+    final compact = media.size.width < 360 &&
+        AppLayout.isTightSheet(media.size.height, media.textScaler.scale(1));
     return AppSheetScaffold(
       title: product.name,
-      subtitle: subtitleParts.join(' · '),
+      compactTitle: compact,
+      fullWidthTitle: hasCustomActions,
+      subtitle: compact ? null : subtitleParts.join(' · '),
       showHandle: true,
       maxHeightFactor: 0.9,
+      pinFooter: true,
+      softBottomEdge: true,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1838,16 +2303,29 @@ class ProductInfoCardSheet extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ElevatedButton.icon(
+            key: const ValueKey('product-info-confirm'),
             onPressed: isValid ? onAddToRecipe : null,
+            style: ElevatedButton.styleFrom(
+              minimumSize: const Size(0, kMinTapTarget),
+              padding: const EdgeInsets.symmetric(
+                horizontal: Space.x3,
+                vertical: Space.x1,
+              ),
+            ),
             icon: const Icon(
               Icons.add_circle_outline_rounded,
               size: IconSizes.md,
             ),
-            label: Text(
-              isValid
-                  ? (actionLabel ?? 'Добавить в расчет')
-                  : 'Недоступно для расчёта (ошибка БЖУ в источнике)',
-              textAlign: TextAlign.center,
+            label: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                isValid
+                    ? (actionLabel ?? 'Добавить в блюдо')
+                    : 'Недоступно для расчёта',
+                softWrap: false,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+              ),
             ),
           ),
           if (isValid && onAddAnotherRow != null) ...[
@@ -1898,16 +2376,36 @@ class ProductInfoCardSheet extends ConsumerWidget {
             ),
             const SizedBox(height: Space.x3),
           ],
-          _buildMacroStrip(p),
+          _buildMacroStrip(p, compact: compact),
+          if (compact && subtitleParts.isNotEmpty) ...[
+            const SizedBox(height: Space.x4),
+            Text(subtitleParts.join(' · '),
+                style: AppTypography.caption.copyWith(color: p.inkSecondary)),
+          ],
+          if (isValid && targetDishTitle != null) ...[
+            const SizedBox(height: Space.x3),
+            Text(
+              'Блюдо: $targetDishTitle',
+              key: const ValueKey('product-info-dish-context'),
+              style: AppTypography.bodySm.copyWith(color: p.inkSecondary),
+            ),
+          ],
           Divider(height: Space.x6, color: p.divider),
-          _kvSection(p, 'Химический состав и технологические показатели', chemRows),
+          _kvSection(
+            p,
+            'Химический состав и технологические показатели',
+            chemRows,
+            separateChemRows:
+                media.size.width <= 380 && media.textScaler.scale(1) >= 1.25,
+          ),
           if (product.calculationMeasures.isNotEmpty) ...[
             Divider(height: Space.x6, color: p.divider),
             _kvSection(
               p,
               'Масса в бытовых мерах и штуках',
               product.calculationMeasures
-                  .map((m) => (m.name, '${CalculationEngine.formatGrams(m.grams)} г'))
+                  .map((m) =>
+                      (m.name, '${CalculationEngine.formatGrams(m.grams)} г'))
                   .toList(),
             ),
           ],
@@ -1964,55 +2462,103 @@ class ProductInfoCardSheet extends ConsumerWidget {
         style: AppTypography.label.copyWith(color: p.ink),
       );
 
-  Widget _buildMacroStrip(Palette p) {
+  Widget _buildMacroStrip(Palette p, {required bool compact}) {
     final calcKcal = UiFormat.productKcal(product);
     final sourceNote = UiFormat.sourceKcalFootnote(product);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Пищевая ценность на 100 г съедобной части',
+          compact
+              ? 'КБЖУ на 100\u00A0г'
+              : 'Пищевая ценность на 100 г съедобной части',
           style: AppTypography.caption.copyWith(color: p.inkMuted),
         ),
         const SizedBox(height: Space.x2),
-        Wrap(
-          spacing: Space.x5,
-          runSpacing: Space.x2,
-          children: [
-            InlineMacroCell(
-              type: NutrientType.protein,
-              label: 'Белки',
-              value: CalculationEngine.formatMacro(product.protein),
-              unit: 'г',
-              stacked: true,
-            ),
-            InlineMacroCell(
-              type: NutrientType.fat,
-              label: 'Жиры',
-              value: CalculationEngine.formatMacro(product.fat),
-              unit: 'г',
-              stacked: true,
-            ),
-            InlineMacroCell(
-              type: NutrientType.carbs,
-              label: 'Углеводы',
-              value: CalculationEngine.formatMacro(product.carbs),
-              unit: 'г',
-              stacked: true,
-            ),
-            InlineMacroCell(
-              type: NutrientType.kcal,
-              label: 'Энергия',
-              value: CalculationEngine.formatKcal(calcKcal),
-              unit: 'ккал',
-              stacked: true,
-            ),
-          ],
-        ),
+        if (compact)
+          Wrap(
+            spacing: Space.x3,
+            runSpacing: Space.x2,
+            children: [
+              InlineMacroCell(
+                type: NutrientType.protein,
+                label: 'Белки',
+                value: CalculationEngine.formatMacro(product.protein),
+                unit: 'г',
+                stacked: true,
+              ),
+              InlineMacroCell(
+                type: NutrientType.fat,
+                label: 'Жиры',
+                value: CalculationEngine.formatMacro(product.fat),
+                unit: 'г',
+                stacked: true,
+              ),
+              InlineMacroCell(
+                type: NutrientType.carbs,
+                label: 'Углеводы',
+                value: CalculationEngine.formatMacro(product.carbs),
+                unit: 'г',
+                stacked: true,
+              ),
+              InlineMacroCell(
+                type: NutrientType.kcal,
+                label: 'Энергия',
+                value: CalculationEngine.formatKcal(calcKcal),
+                unit: 'ккал',
+                stacked: true,
+              ),
+            ],
+          )
+        else
+          Row(
+            children: [
+              Expanded(
+                child: InlineMacroCell(
+                  type: NutrientType.protein,
+                  label: 'Белки',
+                  value: CalculationEngine.formatMacro(product.protein),
+                  unit: 'г',
+                  stacked: true,
+                ),
+              ),
+              Expanded(
+                child: InlineMacroCell(
+                  type: NutrientType.fat,
+                  label: 'Жиры',
+                  value: CalculationEngine.formatMacro(product.fat),
+                  unit: 'г',
+                  stacked: true,
+                ),
+              ),
+              Expanded(
+                child: InlineMacroCell(
+                  type: NutrientType.carbs,
+                  label: 'Углеводы',
+                  value: CalculationEngine.formatMacro(product.carbs),
+                  unit: 'г',
+                  stacked: true,
+                ),
+              ),
+              Expanded(
+                child: InlineMacroCell(
+                  type: NutrientType.kcal,
+                  label: 'Энергия',
+                  value: CalculationEngine.formatKcal(calcKcal),
+                  unit: 'ккал',
+                  stacked: true,
+                ),
+              ),
+            ],
+          ),
         if (sourceNote != null) ...[
           const SizedBox(height: Space.x2),
           Text(
-            '$sourceNote ккал · в расчётах используется 4/9/4',
+            '${sourceNote.replaceFirst('по источнику ', 'По источнику: ')}\u00A0ккал',
+            style: AppTypography.caption.copyWith(color: p.inkMuted),
+          ),
+          Text(
+            'Расчёт: ${CalculationEngine.formatKcal(calcKcal)}\u00A0ккал\u00A0(4/9/4)',
             style: AppTypography.caption.copyWith(color: p.inkMuted),
           ),
         ],
@@ -2020,7 +2566,8 @@ class ProductInfoCardSheet extends ConsumerWidget {
     );
   }
 
-  Widget _kvSection(Palette p, String title, List<(String, String)> rows) {
+  Widget _kvSection(Palette p, String title, List<(String, String)> rows,
+      {bool separateChemRows = false}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2028,7 +2575,7 @@ class ProductInfoCardSheet extends ConsumerWidget {
         const SizedBox(height: Space.x2),
         for (var i = 0; i < rows.length; i++) ...[
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: Space.x2),
+            padding: const EdgeInsets.symmetric(vertical: Space.x1),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.baseline,
               textBaseline: TextBaseline.alphabetic,
@@ -2049,6 +2596,8 @@ class ProductInfoCardSheet extends ConsumerWidget {
             ),
           ),
           if (i < rows.length - 1) Divider(height: 1, color: p.divider),
+          if (separateChemRows && i == 2 && i < rows.length - 1)
+            const SizedBox(height: Space.x3),
         ],
       ],
     );
@@ -2086,8 +2635,8 @@ class _GroupPickerSheetState extends State<_GroupPickerSheet> {
     final filtered = norm.isEmpty
         ? widget.groups
         : widget.groups
-            .where((g) => CustomProductsRepository.normalizeText(g.name)
-                .contains(norm))
+            .where((g) =>
+                CustomProductsRepository.normalizeText(g.name).contains(norm))
             .toList();
 
     return AppSheetScaffold(
@@ -2142,8 +2691,8 @@ class _GroupPickerSheetState extends State<_GroupPickerSheet> {
                     child: Text(
                       'Категория не найдена',
                       textAlign: TextAlign.center,
-                      style: AppTypography.bodySm
-                          .copyWith(color: p.inkSecondary),
+                      style:
+                          AppTypography.bodySm.copyWith(color: p.inkSecondary),
                     ),
                   )
                 : ListView(

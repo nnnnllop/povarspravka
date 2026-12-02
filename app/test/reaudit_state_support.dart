@@ -172,8 +172,7 @@ class SlowLoadStorage extends DishStorageRepository {
   @override
   Future<DishStorageData> loadAll() async {
     if (delayLoad) await _gate.future;
-    return DishStorageData(
-        activeDraft: stored, savedDishes: const <Dish>[]);
+    return DishStorageData(activeDraft: stored, savedDishes: const <Dish>[]);
   }
 
   @override
@@ -278,7 +277,7 @@ class Harness {
 /// Puts the whole test surface at a phone-sized logical window.
 void phoneSize(WidgetTester tester,
     {Size size = const Size(390, 844), double dpr = 1}) {
-  tester.view.physicalSize = size;
+  tester.view.physicalSize = Size(size.width * dpr, size.height * dpr);
   tester.view.devicePixelRatio = dpr;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

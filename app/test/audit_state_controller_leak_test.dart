@@ -91,13 +91,12 @@ void main() {
         findings['$rel :: $ctor'] = created >= expected && disposed > 0;
       }
 
-      // recipe_editor_screen.dart: two owned controllers, both disposed in
-      // State.dispose (lines 57-61).
+      // recipe_editor_screen.dart: owned controllers disposed in State.dispose
+      // (V27-1 removed the competing yield TextField & FocusNode).
       final editor = src('lib/presentation/screens/recipe_editor_screen.dart');
       expect(editor.contains('_titleCtrl.dispose()'), isTrue);
-      expect(editor.contains('_yieldCtrl.dispose()'), isTrue);
-      expect(editor.contains('_yieldFocusNode.removeListener'), isTrue);
-      expect(editor.contains('_yieldFocusNode.dispose()'), isTrue);
+      expect(editor.contains('_scrollCtrl.dispose()'), isTrue);
+      expect(editor.contains('FocusNode('), isFalse);
       // All three controllers in `_RecipeSettingsDialogState` are owned and
       // disposed in `State.dispose`:
       expect(editor.contains('_pCtrl.dispose()'), isTrue);
@@ -244,7 +243,7 @@ void main() {
 
       final field = find.byKey(const ValueKey('actual-yield'));
       if (field.evaluate().isNotEmpty) {
-        await tester.enterText(field, '200');
+        await tester.tap(field);
         await tester.pump();
       }
       await tester.pumpWidget(const SizedBox());

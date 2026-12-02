@@ -160,7 +160,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
 
     storage.failSave = true;
     await tester.enterText(
@@ -171,7 +172,8 @@ void main() {
 
     expect(
         find.byKey(const ValueKey('persistence-error-banner')), findsOneWidget);
-    expect(find.byKey(const ValueKey('persistence-error-retry')), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('persistence-error-retry')), findsOneWidget);
     expect(find.text('Повторить'), findsOneWidget);
 
     // Retry while disk still fails keeps the banner visible.
@@ -185,7 +187,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('persistence-error-retry')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
     expect(storage.data.activeDraft?.title, 'Борщ тестовый');
   });
 
@@ -249,7 +252,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('persistence-error-retry')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
     expect(storage.data.savedDishes, hasLength(1));
     expect(storage.data.savedDishes.single.title, 'Сохранённый суп');
     expect(container.read(dishProvider.notifier).isDirty, isFalse);
@@ -281,7 +285,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('storage-compatibility-banner')), findsOneWidget);
+    expect(
+        find.byKey(const Key('storage-compatibility-banner')), findsOneWidget);
     await tester.tap(find.text('Понятно'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('storage-compatibility-banner')), findsNothing);
@@ -300,7 +305,8 @@ void main() {
     storage.failSave = false;
     await tester.tap(find.byKey(const ValueKey('persistence-error-retry')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
 
     // Deleting a saved dish while disk fails surfaces error banner and Retry deletes it.
     storage.failSave = true;
@@ -320,7 +326,8 @@ void main() {
     storage.failSave = false;
     await tester.tap(find.byKey(const ValueKey('persistence-error-retry')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
     expect(container.read(savedDishesProvider), hasLength(1));
     expect(container.read(savedDishesProvider).single.id, 'saved-1');
   });
@@ -353,7 +360,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('persistence-error-retry')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
+    expect(
+        find.byKey(const ValueKey('persistence-error-banner')), findsNothing);
     expect(find.text('После повтора'), findsOneWidget);
   });
 
@@ -366,7 +374,8 @@ void main() {
       SystemChannels.platform,
       (call) async {
         if (call.method == 'Clipboard.setData') {
-          copiedText = (call.arguments as Map<dynamic, dynamic>)['text'] as String?;
+          copiedText =
+              (call.arguments as Map<dynamic, dynamic>)['text'] as String?;
         }
         return null;
       },
@@ -397,10 +406,23 @@ void main() {
     await tester.tap(find.byTooltip('Настройки и справка'));
     await tester.pumpAndSettle();
 
+    // Switch to Help tab and open Key Assumptions accordion (S02-1 / S03-1).
+    await tester.tap(find.text('Справка'));
+    await tester.pumpAndSettle();
+    final assumptionsTile = find.byKey(const ValueKey('assumptions-expansion'));
+    await tester.scrollUntilVisible(
+      assumptionsTile,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(assumptionsTile);
+    await tester.pumpAndSettle();
+
     // A3-SRC-01/02 rules also appear in How It Works.
     expect(find.textContaining('без слива отвара'), findsOneWidget);
     expect(find.textContaining('оценочный переход нутриентов'), findsOneWidget);
-    expect(find.textContaining('50 % добавленного жира'), findsOneWidget);
+    expect(find.textContaining('50\u00A0% добавленного жира'), findsOneWidget);
 
     final techTile = find.byKey(const ValueKey('tech-info-expansion'));
     await tester.scrollUntilVisible(
@@ -625,7 +647,10 @@ void main() {
     Future<void> selectDishProcess(HeatProcess p) async {
       await tester.tap(find.byKey(const ValueKey('heat-process')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(p.label).last);
+      final item = find.text(p.titleLabel).last;
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
       await tester.pumpAndSettle();
     }
 
@@ -637,7 +662,7 @@ void main() {
     expect(find.textContaining('оценочный переход нутриентов'), findsOneWidget);
 
     await selectDishProcess(HeatProcess.fry);
-    expect(find.textContaining('50 % добавленного жира'), findsOneWidget);
+    expect(find.textContaining('50\u00A0% добавленного жира'), findsOneWidget);
 
     // Switch back to boil and save dialog.
     await selectDishProcess(HeatProcess.boil);
@@ -697,6 +722,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('без слива отвара'), findsOneWidget);
-    expect(find.textContaining('50 % добавленного жира'), findsOneWidget);
+    expect(find.textContaining('50\u00A0% добавленного жира'), findsOneWidget);
   });
 }

@@ -274,6 +274,39 @@ class UiFormat {
     return value < 0 ? '−$buf' : '$buf';
   }
 
+  /// Разряды отделяются пробелом только в представлении. Редактируемая строка
+  /// нумпада остаётся без разделителей, включая незавершённое «1000,».
+  static String numberText(String text) {
+    final match = RegExp(r'^([−-]?)(\d+)([,.]\d*)?$').firstMatch(text);
+    if (match == null) return text;
+    final digits = match.group(2)!;
+    final grouped = digits.replaceAllMapped(
+        RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ');
+    return '${match.group(1)}$grouped${match.group(3) ?? ''}';
+  }
+
+  static String grams(double value) =>
+      numberText(CalculationEngine.formatGrams(value));
+
+  static String netGrams(double value, double wastePct) =>
+      numberText(CalculationEngine.formatNetGrams(value, wastePct));
+
+  static String kcal(double value) =>
+      '${numberText(CalculationEngine.formatKcal(value))} ккал';
+
+  /// Аномальный выход — подсказка повару, а не новая физическая модель.
+  /// Строго более чем в 3 раза в любую сторону, без изменения расчётов.
+  static String? anomalousYieldWarning(double rawNet, double yieldGrams) {
+    if (!rawNet.isFinite || !yieldGrams.isFinite ||
+        rawNet <= 0 || yieldGrams <= 0 ||
+        (yieldGrams <= rawNet * 3 && rawNet <= yieldGrams * 3)) {
+      return null;
+    }
+    return 'Проверьте выход: ${grams(yieldGrams)} г при '
+        '${grams(rawNet)} г нетто сырья. Массы отличаются более чем в 3 раза. '
+        'Если это верно, можно сохранить полуфабрикат.';
+  }
+
   /// Локализованная дата и время «дд.мм.гггг, чч:мм».
   static String dateTimeRu(DateTime dt) {
     final local = dt.toLocal();
@@ -331,4 +364,104 @@ String friendlyErrorMessage(
     return '${reason[0].toUpperCase()}${reason.substring(1)}.';
   }
   return fallback;
+}
+
+/// Пилюля с минимальной областью нажатия [kMinTapTarget] (48 dp, WCAG 2.5.5),
+/// но с визуальным эффектом нажатия строго внутри скруглённого контура пилюли.
+///
+/// Решает проблему «вылезающего» серого прямоугольника InkWell на компактных
+/// чипах и кнопках фильтров без потери 48 dp зоны нажатия пальцем.
+class AppPillTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final Color backgroundColor;
+  final Color? borderColor;
+  final Color? pressOverlayColor;
+  final BorderRadius borderRadius;
+  final EdgeInsetsGeometry padding;
+  final bool expand;
+  final Key? pillKey;
+
+  const AppPillTap({
+    super.key,
+    required this.child,
+    required this.onTap,
+    required this.backgroundColor,
+    this.borderColor,
+    this.pressOverlayColor,
+    this.borderRadius = Radii.chipAll,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: Space.x3,
+      vertical: Space.x2,
+    ),
+    this.expand = false,
+    this.pillKey,
+  });
+
+  @override
+  State<AppPillTap> createState() => _AppPillTapState();
+}
+
+class _AppPillTapState extends State<AppPillTap> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final enabled = widget.onTap != null;
+    final overlay = widget.pressOverlayColor ??
+        p.ink.withOpacity(p.isDark ? 0.14 : 0.08);
+    final effectiveBg = _pressed
+        ? Color.alphaBlend(overlay, widget.backgroundColor)
+        : widget.backgroundColor;
+
+    final body = AnimatedScale(
+      scale: _pressed ? 0.97 : 1.0,
+      duration: Motion.fast,
+      curve: Motion.ease,
+      child: AnimatedContainer(
+        key: widget.pillKey,
+        duration: Motion.fast,
+        curve: Motion.ease,
+        width: widget.expand ? double.infinity : null,
+        padding: widget.padding,
+        decoration: BoxDecoration(
+          color: effectiveBg,
+          borderRadius: widget.borderRadius,
+          border: widget.borderColor != null
+              ? Border.all(color: widget.borderColor!)
+              : null,
+        ),
+        child: widget.child,
+      ),
+    );
+
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: enabled ? (_) => _setPressed(true) : null,
+        onTapUp: enabled ? (_) => _setPressed(false) : null,
+        onTapCancel: enabled ? () => _setPressed(false) : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minWidth: kMinTapTarget,
+            minHeight: kMinTapTarget,
+          ),
+          child: Center(
+            widthFactor: widget.expand ? null : 1.0,
+            heightFactor: 1.0,
+            child: body,
+          ),
+        ),
+      ),
+    );
+  }
 }

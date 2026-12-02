@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/theme/app_space.dart';
 import '../../core/theme/app_typography.dart';
+import 'readable_layout.dart';
 
 /// Неблокирующий баннер ошибки сохранения на диск с кнопкой повтора.
 class PersistenceErrorBanner extends StatefulWidget {
@@ -56,24 +57,13 @@ class _PersistenceErrorBannerState extends State<PersistenceErrorBanner> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: Space.x1),
-                  child: Icon(widget.icon, color: p.danger, size: IconSizes.md),
-                ),
-                const SizedBox(width: Space.x2),
-                Expanded(
-                  child: Text(
-                    widget.message,
-                    style: AppTypography.caption.copyWith(
-                      color: p.danger,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+            FirstLineIconText(
+              icon: Icon(widget.icon, color: p.danger, size: IconSizes.md),
+              text: widget.message,
+              style: AppTypography.caption.copyWith(
+                color: p.danger,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             Align(
               alignment: Alignment.centerRight,

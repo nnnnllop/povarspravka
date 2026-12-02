@@ -204,8 +204,11 @@ class SearchState {
   /// `null` — без фильтра (этап 6).
   final bool? selectedIsDish;
   final bool onlyFavorites;
+  final String? activeLetter;
   final List<Product> results;
   final bool isLoading;
+  final bool isLoadingMore;
+  final bool hasMore;
   final Object? error;
 
   const SearchState({
@@ -214,8 +217,11 @@ class SearchState {
     this.selectedSource,
     this.selectedIsDish,
     this.onlyFavorites = false,
+    this.activeLetter,
     this.results = const [],
     this.isLoading = false,
+    this.isLoadingMore = false,
+    this.hasMore = false,
     this.error,
   });
 
@@ -230,8 +236,12 @@ class SearchState {
     bool? selectedIsDish,
     bool clearIsDish = false,
     bool? onlyFavorites,
+    String? activeLetter,
+    bool clearActiveLetter = false,
     List<Product>? results,
     bool? isLoading,
+    bool? isLoadingMore,
+    bool? hasMore,
     Object? error,
     bool clearError = false,
   }) {
@@ -244,12 +254,52 @@ class SearchState {
       selectedIsDish:
           clearIsDish ? null : (selectedIsDish ?? this.selectedIsDish),
       onlyFavorites: onlyFavorites ?? this.onlyFavorites,
+      activeLetter:
+          clearActiveLetter ? null : (activeLetter ?? this.activeLetter),
       results: results ?? this.results,
       isLoading: isLoading ?? this.isLoading,
+      isLoadingMore: isLoadingMore ?? this.isLoadingMore,
+      hasMore: hasMore ?? this.hasMore,
       error: clearError ? null : (error ?? this.error),
     );
   }
 }
+
+/// Доступные буквы А–Я для правого алфавитного скроллера с учётом текущих фильтров.
+final availableLettersProvider = FutureProvider<List<String>>((ref) async {
+  const ruAlphabet = [
+    'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М',
+    'Н', 'О', 'П', 'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ',
+    'Э', 'Ю', 'Я',
+  ];
+  final repo = ref.watch(productRepositoryProvider);
+  final selectedSource = ref.watch(searchProvider.select((s) => s.selectedSource));
+  final selectedGroupId = ref.watch(searchProvider.select((s) => s.selectedGroupId));
+  final selectedIsDish = ref.watch(searchProvider.select((s) => s.selectedIsDish));
+  final customProducts = ref.watch(customProductsProvider);
+
+  final letters = <String>{};
+  if (selectedSource == null || selectedSource == 'custom') {
+    if (selectedGroupId == null) {
+      for (final p in customProducts) {
+        if (selectedIsDish == true && !p.isDishOnly) continue;
+        final norm = CustomProductsRepository.normalizeText(p.name);
+        if (norm.isNotEmpty) {
+          letters.add(norm[0].toUpperCase().replaceAll('Ё', 'Е'));
+        }
+      }
+    }
+  }
+  if (selectedSource != 'custom') {
+    final dbLetters = await repo.getAvailableLetters(
+      groupId: selectedGroupId,
+      source: selectedSource,
+      isDish: selectedIsDish,
+    );
+    letters.addAll(dbLetters);
+  }
+  return [for (final l in ruAlphabet) if (letters.contains(l)) l];
+});
 
 final searchProvider =
     StateNotifierProvider<SearchNotifier, SearchState>((ref) {
@@ -286,8 +336,70 @@ class SearchNotifier extends StateNotifier<SearchState> {
     super.dispose();
   }
 
+  static const int _pageSize = 80;
+  int _dbLoadedCount = 0;
+
   /// Повторно запускает текущий поиск (например, после добавления/правки «своего» продукта).
   Future<void> refresh() => search(state.query, immediate: true);
+
+  Future<void> jumpToLetter(String? letter) async {
+    final normalized = (letter == null || letter.trim().isEmpty)
+        ? null
+        : letter.trim().toUpperCase().replaceAll('Ё', 'Е');
+    if (state.activeLetter == normalized && state.query.isEmpty) return;
+    _debounceTimer?.cancel();
+    if (_pendingSearch != null && !_pendingSearch!.isCompleted) {
+      _pendingSearch!.complete();
+    }
+    _pendingSearch = null;
+    final reqId = ++_requestId;
+    state = state.copyWith(
+      query: '',
+      activeLetter: normalized,
+      clearActiveLetter: normalized == null,
+      isLoading: true,
+      isLoadingMore: false,
+    );
+    await _executeSearch('', reqId);
+  }
+
+  Future<void> loadMore() async {
+    if (state.isLoading ||
+        state.isLoadingMore ||
+        !state.hasMore ||
+        state.query.trim().isNotEmpty ||
+        state.selectedSource == 'custom') {
+      return;
+    }
+    final reqId = _requestId;
+    state = state.copyWith(isLoadingMore: true);
+    try {
+      final page = await _repo.browseProducts(
+        groupId: state.selectedGroupId,
+        source: state.selectedSource,
+        isDish: state.selectedIsDish,
+        fromLetter: state.activeLetter,
+        limit: _pageSize,
+        offset: _dbLoadedCount,
+      );
+      if (!mounted || reqId != _requestId) return;
+      _dbLoadedCount += page.length;
+      final existingIds = {for (final p in state.results) p.id};
+      final appended = [
+        ...state.results,
+        for (final p in page)
+          if (existingIds.add(p.id)) p,
+      ];
+      state = state.copyWith(
+        results: appended,
+        isLoadingMore: false,
+        hasMore: page.length >= _pageSize,
+      );
+    } catch (_) {
+      if (!mounted || reqId != _requestId) return;
+      state = state.copyWith(isLoadingMore: false);
+    }
+  }
 
   Future<void> search(String query, {bool immediate = false}) async {
     _debounceTimer?.cancel();
@@ -296,7 +408,13 @@ class SearchNotifier extends StateNotifier<SearchState> {
     }
     _pendingSearch = null;
     final reqId = ++_requestId;
-    state = state.copyWith(query: query, isLoading: true);
+    final clearLetter = query.trim().isNotEmpty;
+    state = state.copyWith(
+      query: query,
+      clearActiveLetter: clearLetter,
+      isLoading: true,
+      isLoadingMore: false,
+    );
 
     if (immediate || query.trim().isEmpty) {
       await _executeSearch(query, reqId);
@@ -313,7 +431,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
     }
   }
 
-  List<Product> _filterCustomProducts(String query) {
+  List<Product> _filterCustomProducts(String query, {String? fromLetter}) {
     final all = _getCustomProducts?.call() ?? const <Product>[];
     if (all.isEmpty) return const <Product>[];
     if (state.selectedGroupId != null) return const <Product>[];
@@ -323,22 +441,56 @@ class SearchNotifier extends StateNotifier<SearchState> {
     final tokens = normQuery.isEmpty
         ? const <String>[]
         : normQuery.split(' ').where((t) => t.isNotEmpty).toList();
-    return all.where((p) {
+    final normLetter = fromLetter == null
+        ? ''
+        : CustomProductsRepository.normalizeText(fromLetter);
+    final matches = all.where((p) {
       if (state.selectedIsDish == true && !p.isDishOnly) {
         return false;
       }
-      if (tokens.isEmpty) return true;
       final normName = CustomProductsRepository.normalizeText(p.name);
+      if (normLetter.isNotEmpty && normName.compareTo(normLetter) < 0) {
+        return false;
+      }
+      if (tokens.isEmpty) return true;
       return tokens.every(normName.contains);
     }).toList();
+    if (normLetter.isNotEmpty) {
+      matches.sort((a, b) => CustomProductsRepository.normalizeText(a.name)
+          .compareTo(CustomProductsRepository.normalizeText(b.name)));
+    }
+    return matches;
   }
 
   Future<void> _executeSearch(String query, int reqId) async {
     try {
-      final customMatches = _filterCustomProducts(query);
+      final isEmptyQuery = query.trim().isEmpty;
+      final activeLetter = isEmptyQuery ? state.activeLetter : null;
+      final customMatches =
+          _filterCustomProducts(query, fromLetter: activeLetter);
       final List<Product> dbResults;
       if (state.selectedSource == 'custom') {
         dbResults = const <Product>[];
+        _dbLoadedCount = 0;
+      } else if (isEmptyQuery && activeLetter != null) {
+        dbResults = await _repo.browseProducts(
+          groupId: state.selectedGroupId,
+          source: state.selectedSource,
+          isDish: state.selectedIsDish,
+          fromLetter: activeLetter,
+          limit: _pageSize,
+          offset: 0,
+        );
+        _dbLoadedCount = dbResults.length;
+      } else if (isEmptyQuery) {
+        dbResults = await _repo.searchProducts(
+          query: '',
+          groupId: state.selectedGroupId,
+          source: state.selectedSource,
+          isDish: state.selectedIsDish,
+          limit: _pageSize,
+        );
+        _dbLoadedCount = dbResults.length;
       } else {
         dbResults = await _repo.searchProducts(
           query: query,
@@ -347,27 +499,45 @@ class SearchNotifier extends StateNotifier<SearchState> {
           isDish: state.selectedIsDish,
           limit: 60,
         );
+        _dbLoadedCount = dbResults.length;
       }
       if (!mounted || reqId != _requestId) return;
       final combined = customMatches.isEmpty
           ? dbResults
-          : <Product>[...customMatches, ...dbResults];
-      state =
-          state.copyWith(results: combined, isLoading: false, clearError: true);
+          : (activeLetter != null
+              ? (<Product>[...customMatches, ...dbResults]
+                ..sort((a, b) => CustomProductsRepository.normalizeText(a.name)
+                    .compareTo(CustomProductsRepository.normalizeText(b.name))))
+              : <Product>[...customMatches, ...dbResults]);
+      state = state.copyWith(
+        results: combined,
+        isLoading: false,
+        isLoadingMore: false,
+        hasMore: isEmptyQuery &&
+            state.selectedSource != 'custom' &&
+            dbResults.length >= _pageSize,
+        clearError: true,
+      );
     } catch (e) {
       if (!mounted || reqId != _requestId) return;
-      state = state.copyWith(results: const [], isLoading: false, error: e);
+      state = state.copyWith(
+        results: const [],
+        isLoading: false,
+        isLoadingMore: false,
+        hasMore: false,
+        error: e,
+      );
     }
   }
 
   void setGroupFilter(int? groupId) {
     if (groupId == null) {
       if (state.selectedGroupId == null) return;
-      state = state.copyWith(clearGroupId: true);
+      state = state.copyWith(clearGroupId: true, clearActiveLetter: true);
     } else if (state.selectedGroupId == groupId) {
-      state = state.copyWith(clearGroupId: true);
+      state = state.copyWith(clearGroupId: true, clearActiveLetter: true);
     } else {
-      state = state.copyWith(selectedGroupId: groupId);
+      state = state.copyWith(selectedGroupId: groupId, clearActiveLetter: true);
     }
     search(state.query, immediate: true);
   }
@@ -378,6 +548,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
     state = state.copyWith(
       selectedIsDish: isDish,
       clearIsDish: isDish == null,
+      clearActiveLetter: true,
     );
     search(state.query, immediate: true);
   }
@@ -409,6 +580,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
       selectedSource: nextSource,
       clearSource: nextSource == null,
       clearGroupId: shouldClearGroup,
+      clearActiveLetter: true,
     );
     search(state.query, immediate: true);
   }
@@ -433,7 +605,8 @@ class SearchNotifier extends StateNotifier<SearchState> {
         (clearQuery && state.query.isNotEmpty) ||
         (clearSource && state.selectedSource != null) ||
         (clearGroup && state.selectedGroupId != null) ||
-        (clearIsDish && state.selectedIsDish != null);
+        (clearIsDish && state.selectedIsDish != null) ||
+        (clearQuery && state.activeLetter != null);
     final needsFavReset = clearOnlyFavorites && state.onlyFavorites;
     if (!needsSearchReset && !needsFavReset) return;
     if (!needsSearchReset) {
@@ -449,6 +622,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
       clearSource: clearSource,
       clearGroupId: clearGroup,
       clearIsDish: clearIsDish,
+      clearActiveLetter: clearQuery || clearSource || clearGroup || clearIsDish,
       onlyFavorites: clearOnlyFavorites ? false : state.onlyFavorites,
     );
     search(nextQuery, immediate: true);

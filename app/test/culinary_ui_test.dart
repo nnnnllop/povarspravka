@@ -12,6 +12,7 @@ import 'package:povarspravka/core/theme/app_theme.dart';
 import 'package:povarspravka/presentation/providers/dish_provider.dart';
 import 'package:povarspravka/presentation/screens/recipe_editor_screen.dart';
 import 'package:povarspravka/presentation/widgets/macro_summary_bar.dart';
+import 'package:povarspravka/presentation/widgets/swipe_delete_tile.dart';
 import 'culinary_logic_test.dart' show beet;
 import 'support/test_artifacts.dart';
 
@@ -113,9 +114,9 @@ void main() {
     await screenshot(tester, 'light_auto_summary');
 
     // Полная полоса «Сырьё → После готовки → Порция» в текущем дереве.
-    final r = CalculationEngine.calculate(
-        ProviderScope.containerOf(tester.element(find.byType(RecipeEditorScreen)))
-            .read(dishProvider));
+    final r = CalculationEngine.calculate(ProviderScope.containerOf(
+            tester.element(find.byType(RecipeEditorScreen)))
+        .read(dishProvider));
     await tester.pumpWidget(MaterialApp(
         theme: AppTheme.light,
         home: Scaffold(
@@ -150,28 +151,44 @@ void main() {
     await screenshot(tester, 'inspector');
     expect(tester.takeException(), isNull);
   });
+  Future<void> setYieldViaNumpad(WidgetTester tester, String digits) async {
+    final input = find.byKey(const ValueKey('actual-yield'));
+    await reveal(tester, input);
+    await tester.tap(input);
+    await tester.pumpAndSettle();
+    if (digits.isEmpty) {
+      await tester.tap(find.text('Сбросить'));
+      await tester.pumpAndSettle();
+      return;
+    }
+    for (final ch in digits.split('')) {
+      await tester.tap(find.byKey(ValueKey('key-$ch')));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('numpad-confirm')));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('Explicit yield, invalid entry, dilution, and reset',
       (tester) async {
     await prepare(tester);
     await tester.tap(find.text('Задать фактический выход'));
     await tester.pumpAndSettle();
+    await setYieldViaNumpad(tester, '200');
+    expect(find.textContaining('Привес +100 г'), findsOneWidget);
+    await screenshot(tester, 'light_dilution');
     final input = find.byKey(const ValueKey('actual-yield'));
     await reveal(tester, input);
-    await tester.enterText(input, '200');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(input);
     await tester.pumpAndSettle();
-    expect(find.textContaining('+100 г жидкости'), findsOneWidget);
-    await screenshot(tester, 'light_dilution');
-    await tester.enterText(input, '0');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.byKey(const ValueKey('key-0')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('сохранён прежний выход'), findsOneWidget);
+    expect(find.textContaining('Введите от'), findsOneWidget);
+    await tester.tap(find.byTooltip('Закрыть'));
+    await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(
         tester.element(find.byType(RecipeEditorScreen)));
-    expect(container.read(dishProvider).effectiveYieldGrams, 200);
-    await tester.enterText(input, 'NaN');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
     expect(container.read(dishProvider).effectiveYieldGrams, 200);
     await reveal(tester, find.text('Задать фактический выход'));
     await tester.tap(find.text('Задать фактический выход'));
@@ -182,12 +199,17 @@ void main() {
   });
   testWidgets('Swipe removal supports undo and automatic mass', (tester) async {
     await prepare(tester);
-    final card = find.byType(Dismissible);
-    await reveal(tester, card);
-    await tester.drag(card, const Offset(-500, 0));
-    await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(
         tester.element(find.byType(RecipeEditorScreen)));
+    final ingId = container.read(dishProvider).ingredients.single.id;
+    final card = find.byType(SwipeDeleteTile);
+    await reveal(tester, card);
+    await tester.drag(card, const Offset(-120, 0));
+    await tester.pumpAndSettle();
+    // Свайп только открывает кнопку корзины — сам по себе не удаляет.
+    expect(container.read(dishProvider).ingredients.length, 1);
+    await tester.tap(find.byKey(ValueKey('swipe-delete-$ingId')));
+    await tester.pumpAndSettle();
     expect(container.read(dishProvider).ingredients, isEmpty);
     await tester.tap(find.text('Отменить'));
     await tester.pumpAndSettle();
@@ -237,7 +259,8 @@ void main() {
         .loadDish(dish.copyWith(id: 'saved', customYieldGrams: 50));
     await tester.pumpAndSettle();
     final input = find.byKey(const ValueKey('actual-yield'));
-    expect(tester.widget<TextField>(input).controller!.text, '50');
+    expect(find.descendant(of: input, matching: find.text('50\u00A0г')),
+        findsOneWidget);
     expect(find.textContaining('−50\u202F%'), findsOneWidget);
     expect(
         CalculationEngine.calculate(c.read(dishProvider)).per100gProtein, 2.82);
@@ -252,9 +275,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Задать фактический выход'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('actual-yield')), '100');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+    await setYieldViaNumpad(tester, '100');
     expect(find.textContaining('−50\u202F%'), findsOneWidget);
     await reveal(tester, find.textContaining('−50\u202F%'));
     await screenshot(tester, 'evaporation');
@@ -295,30 +316,26 @@ void main() {
     final c = ProviderScope.containerOf(
         tester.element(find.byType(RecipeEditorScreen)));
     expect(c.read(dishProvider).process, HeatProcess.cold);
-    expect(find.text('Вес готового блюда'), findsOneWidget);
+    expect(find.text('Выход блюда'), findsOneWidget);
     expect(find.text('Задать фактический выход'), findsNothing);
     final input = find.byKey(const ValueKey('actual-yield'));
     expect(input, findsOneWidget);
-    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    expect(find.descendant(of: input, matching: find.text('—\u00A0г')),
+        findsOneWidget);
     expect(find.text('Укажите вес готового блюда'), findsOneWidget);
     final r = CalculationEngine.calculate(c.read(dishProvider));
     expect(r.hasYield, isFalse);
     expect([r.cookedProtein, r.cookedFat, r.cookedCarbs], [1.5, .1, 8.8],
         reason: 'без обработки потерь нет');
     await reveal(tester, find.byType(MacroSummaryBar));
-    expect(find.text('После готовки · на всё блюдо'), findsOneWidget);
+    expect(find.text('Итого · на всё блюдо'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const ValueKey('macro-Белки'))).data,
         '1,50 г');
     await screenshot(tester, 'new_cold_no_weight');
-    await reveal(tester, input);
-    await tester.enterText(input, '80');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+    await setYieldViaNumpad(tester, '80');
     expect(c.read(dishProvider).effectiveYieldGrams, 80);
     expect(find.textContaining('−20\u202F%'), findsOneWidget);
-    await tester.enterText(input, '');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+    await setYieldViaNumpad(tester, '');
     expect(c.read(dishProvider).customYieldGrams, isNull);
     expect(c.read(dishProvider).effectiveYieldGrams, 0,
         reason: 'пустое поле — вес не указан, сумма нетто не подставляется');
@@ -336,10 +353,17 @@ void main() {
     // повар переводит её в корнеплоды вручную.
     n.setIngredientGroup(id, LossGroup.rootTuber);
     await tester.pumpAndSettle();
-    final label = find.textContaining(
-        'корнеплоды и картофель (вручную) · варка — Б 2 %, Ж 2 %, У 5 %');
+    final label = find.byKey(ValueKey('loss-$id'));
     await reveal(tester, label);
-    expect(label, findsOneWidget);
+    for (final atom in [
+      'корнеплоды и картофель\u00A0(вручную) · варка',
+      'Б\u00A02\u00A0%',
+      'Ж\u00A02\u00A0%',
+      'У\u00A05\u00A0%'
+    ]) {
+      expect(find.descendant(of: label, matching: find.text(atom)),
+          findsOneWidget);
+    }
     // МР 2.3.0419-26, прил. 4: корнеплоды, варка — потери 2 / 2 / 5 %.
     final r = CalculationEngine.calculate(c.read(dishProvider));
     expect([r.cookedProtein, r.cookedFat, r.cookedCarbs], [1.47, .1, 8.36]);
@@ -348,11 +372,7 @@ void main() {
     await reveal(tester, find.byType(MacroSummaryBar));
     expect(tester.widget<Text>(find.byKey(const ValueKey('macro-Белки'))).data,
         '1,47 г');
-    final input = find.byKey(const ValueKey('actual-yield'));
-    await reveal(tester, input);
-    await tester.enterText(input, '90');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
+    await setYieldViaNumpad(tester, '90');
     final r2 = CalculationEngine.calculate(c.read(dishProvider));
     expect(r2.yieldGrams, 90);
     expect(r2.cookedProtein, 1.47,
@@ -362,6 +382,3 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 }
-
-
-

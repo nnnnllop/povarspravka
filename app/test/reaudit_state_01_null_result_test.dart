@@ -84,13 +84,12 @@ void main() {
       expect(CalculationEngine.tryCalculate(BadDish.waste100()), isNull);
     });
     test('customYield below the 1 g floor', () {
-      expect(
-          CalculationEngine.tryCalculate(BadDish.outOfRangeYield()), isNull);
+      expect(CalculationEngine.tryCalculate(BadDish.outOfRangeYield()), isNull);
     });
     test('product with P+F+C > 100', () {
-      final d = dishWith(
-          const [Ingredient(id: 'i', product: corruptProduct, weightGrams: 100)],
-          id: 'c');
+      final d = dishWith(const [
+        Ingredient(id: 'i', product: corruptProduct, weightGrams: 100)
+      ], id: 'c');
       expect(CalculationEngine.tryCalculate(d), isNull);
     });
     test('the interactive UI cannot produce these values', () {
@@ -131,7 +130,8 @@ void main() {
       final c = ProviderScope.containerOf(ctx, listen: false);
       expect(c.read(dishProvider).title, 'Новое имя');
       expect(c.read(calculationResultProvider), isNull);
-      expect(find.text('Ингредиенты · 1'), findsOneWidget);
+      expect(find.text('Ингредиенты'), findsOneWidget);
+      expect(find.bySemanticsLabel('Ингредиенты · 1'), findsOneWidget);
     });
 
     testWidgets(
@@ -145,14 +145,15 @@ void main() {
       final h = Harness(dish: n, saved: saved);
       await tester.pumpWidget(h.wrap(const HomeScreen()));
       await tester.pump();
-      expect(find.text('1 ингредиент · выход — г · — ккал'), findsOneWidget);
+      expect(find.byKey(const ValueKey('active-draft-card')), findsOneWidget);
+      expect(find.text('Продолжить: Нулевая сохранность'), findsOneWidget);
       expect(find.byType(CalcErrorBanner), findsNothing);
       expect(find.textContaining('Проверьте'), findsNothing);
     });
 
     testWidgets(
-        'HOME-2: a SAVED dish with the same defect also degrades to dashes '
-        'silently', (tester) async {
+        'HOME-2: a SAVED dish with the same defect shows a short card status '
+        'without a banner', (tester) async {
       phoneSize(tester);
       final n = DishNotifier(storage: RecordingStorage());
       n.loadDish(healthyDish());
@@ -162,7 +163,8 @@ void main() {
       await tester.pumpWidget(h.wrap(const HomeScreen()));
       await tester.pump();
       expect(find.text('Нулевая сохранность'), findsOneWidget);
-      expect(find.text('1 ингредиент · выход — г · — ккал'), findsOneWidget);
+      expect(find.text('Ошибка расчёта'), findsOneWidget);
+      expect(find.text('1 ингредиент'), findsOneWidget);
       expect(find.byType(CalcErrorBanner), findsNothing);
     });
   });
@@ -175,54 +177,59 @@ void main() {
       await tester.pumpWidget(h.wrap(const RecipeEditorScreen()));
       await tester.pump();
       expect(find.byType(ErrorWidget), findsNothing);
-      expect(find.text('Проверьте выход и параметры блюда'), findsOneWidget);
+      expect(find.text('Проверьте параметры блюда'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('message is the raw validator range, not actionable text',
+    testWidgets('message identifies an invalid dish yield in Russian',
         (tester) async {
       phoneSize(tester);
       final h = editorHarness(BadDish.subGramYield());
       await tester.pumpWidget(h.wrap(const RecipeEditorScreen()));
       await tester.pump();
       final t = visibleText(tester);
-      expect(t, contains('Проверьте выход и параметры блюда'));
-      expect(t, contains('Expected finite 1.0..9999999.0'),
-          reason: 'the second line is the English ArgumentError text');
+      expect(t, contains('Проверьте параметры блюда'));
+      expect(t, contains('Укажите вес готового блюда от 1\u00A0г.'));
+      expect(t, isNot(contains('Expected finite')));
       expect(t, isNot(contains('customYieldGrams')));
     });
 
-    testWidgets('message names the wrong culprit for an ingredient defect',
+    testWidgets('message identifies invalid retention in Russian',
         (tester) async {
       phoneSize(tester);
       final h = editorHarness(BadDish.zeroRetention());
       await tester.pumpWidget(h.wrap(const RecipeEditorScreen()));
       await tester.pump();
       final t = visibleText(tester);
-      expect(t, contains('Проверьте выход и параметры блюда'));
-      expect(t, contains('Expected finite 0.01..1.0'));
-      // Переписано: название блюда законно видно в заголовке редактора и
-      // поле «Название», поэтому проверяем только текст самого баннера:
-      // он не называет виновника (нулевую сохранность legacy-документа).
+      expect(t, contains('Проверьте параметры блюда'));
+      expect(t, isNot(contains('Expected finite')));
       final banner = find.byType(CalcErrorBanner);
       expect(banner, findsOneWidget);
       expect(
-          find.descendant(of: banner, matching: find.textContaining('Сохранность 0')),
-          findsNothing);
+        find.descendant(
+          of: banner,
+          matching:
+              find.text('Укажите сохранность БЖУ от 1\u00A0% до 100\u00A0%.'),
+        ),
+        findsOneWidget,
+      );
       expect(
           find.descendant(
               of: banner, matching: find.textContaining('Нулевая сохранность')),
           findsNothing);
     });
 
-    testWidgets('message for waste=100 says "check yield", cause is dry-matter '
-        'rounding', (tester) async {
+    testWidgets('message for waste=100 names product waste', (tester) async {
       phoneSize(tester);
       final h = editorHarness(BadDish.waste100());
       await tester.pumpWidget(h.wrap(const RecipeEditorScreen()));
       await tester.pump();
       final t = visibleText(tester);
-      expect(t, contains('Expected finite 0.0..99.999'));
+      expect(
+          t,
+          contains(
+              'Проверьте отходы продукта: должно быть меньше 100\u00A0%.'));
+      expect(t, isNot(contains('Expected finite')));
     });
 
     // Переписано (миссия «только нутриенты после т.о.»): дефект устранён —
@@ -246,7 +253,8 @@ void main() {
       await tester.pump();
       expect(find.byType(CalcErrorBanner), findsOneWidget);
 
-      await tester.drag(find.byType(ReorderableListView), const Offset(0, -260));
+      await tester.drag(
+          find.byType(ReorderableListView), const Offset(0, -260));
       await tester.pumpAndSettle();
       expect(find.byType(CalcErrorBanner), findsOneWidget,
           reason: 'the banner is pinned outside the scrolling list');
@@ -276,7 +284,7 @@ void main() {
       final h = Harness(dish: n);
       await tester.pumpWidget(h.wrap(const BlankPreviewScreen()));
       await tester.pump();
-      expect(find.text('Проверьте выход и параметры блюда'), findsOneWidget,
+      expect(find.text('Проверьте параметры блюда'), findsOneWidget,
           reason: 'the text exists in the tree');
       expect(tester.takeException(), isNull,
           reason:
@@ -295,8 +303,8 @@ void main() {
       final printBtn = tester.widget<IconButton>(
           find.widgetWithIcon(IconButton, Icons.print_rounded));
       expect(printBtn.onPressed, isNull);
-      final shareBtn = tester.widget<IconButton>(
-          find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
+      final shareBtn = tester.widget<ButtonStyleButton>(
+          find.byKey(const ValueKey('blank-export-btn')));
       expect(shareBtn.onPressed, isNull);
     });
   });
@@ -315,7 +323,7 @@ void main() {
   });
 
   group('provider contract', () {
-    test('calculationErrorProvider exposes ArgumentError.message verbatim', () {
+    test('calculationErrorProvider gives a localized correction', () {
       final c = ProviderContainer(overrides: [
         dishStorageRepositoryProvider.overrideWithValue(RecordingStorage()),
       ]);
@@ -323,7 +331,7 @@ void main() {
       c.read(dishProvider.notifier).loadDish(BadDish.subGramYield());
       expect(c.read(calculationResultProvider), isNull);
       expect(c.read(calculationErrorProvider),
-          'Expected finite 1.0..9999999.0');
+          'Укажите вес готового блюда от 1\u00A0г.');
     });
   });
 }

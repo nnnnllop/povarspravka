@@ -10,10 +10,32 @@ import '../../core/calculation/models/source_label.dart';
 import '../../core/theme/app_haptics.dart';
 import '../../core/theme/app_space.dart';
 import '../../core/theme/app_typography.dart';
-import 'adaptive_host.dart';
 import 'app_buttons.dart';
+import 'app_sheet.dart';
 import 'instrument_widgets.dart';
-import 'source_badge.dart';
+
+// The modal route may already supply the handle (including through its theme).
+// Keep one handle without requiring every existing caller to change its route.
+bool _showNumpadHandle(BuildContext context) {
+  final route = ModalRoute.of(context);
+  return route is! ModalBottomSheetRoute ||
+      !(route.showDragHandle ??
+          Theme.of(context).bottomSheetTheme.showDragHandle ??
+          false);
+}
+
+/// Let short content determine the sheet height while keeping the keypad fixed.
+Widget _numpadHost({required Widget body, required Widget keypad}) =>
+    LayoutBuilder(
+      builder: (context, constraints) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (constraints.hasBoundedHeight) Flexible(child: body) else body,
+          keypad,
+        ],
+      ),
+    );
 
 /// Ввод массы продукта (аудит P0-1, P0-2).
 ///
@@ -82,6 +104,9 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
   ProductMeasure? _selectedMeasure;
   int _measureCount = 1;
   bool _showExtrasExpanded = false;
+  final _expandedExtras = GlobalKey();
+  final _introScroll = ScrollController();
+  String? _modeConversion;
 
   /// Дельта-подпись, показываемая 2 с после смены единицы или параметра.
   String? _deltaNote;
@@ -101,14 +126,22 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
   @override
   void dispose() {
     _deltaTimer?.cancel();
+    _introScroll.dispose();
     super.dispose();
   }
 
-  void _showDelta(String message) {
+  void _showDelta(String message, {String? modeConversion}) {
     _deltaTimer?.cancel();
-    setState(() => _deltaNote = message);
+    setState(() {
+      _deltaNote = message;
+      _modeConversion = modeConversion;
+    });
     _deltaTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _deltaNote = null);
+      if (mounted)
+        setState(() {
+          _deltaNote = null;
+          _modeConversion = null;
+        });
     });
   }
 
@@ -116,7 +149,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     final parsed = CalculationEngine.parseInputDouble(raw);
     if (parsed == null || !parsed.isFinite) return null;
     if (parsed < 0 || parsed >= 100) {
-      return 'Отходы должны быть от 0 до 99,9\u202F%';
+      return 'Отходы должны быть от 0 до 99,9\u00A0%';
     }
     return null;
   }
@@ -223,7 +256,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
       AppHaptics.error();
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
-              'При 100% отходов положительное нетто невозможно перевести в брутто.')));
+              'При 100\u00A0% отходов положительное нетто невозможно перевести в брутто.')));
       return;
     }
     final convertedStr = CalculationEngine.formatGrams(converted);
@@ -237,12 +270,18 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     // Дельта-подпись: пользователь видит, ЧТО и ПОЧЕМУ поменялось.
     final beforeStr = CalculationEngine.formatGrams(mass);
     final wasteNote = _wastePct > 0
-        ? ' (отходы ${CalculationEngine.formatWastePercent(_wastePct)} %)'
+        ? ' · отходы\u00A0${CalculationEngine.formatWastePercent(_wastePct)}\u00A0%'
         : '';
-    if (gross) {
-      _showDelta('← $beforeStr г нетто · $convertedStr г брутто$wasteNote');
-    } else {
-      _showDelta('← $beforeStr г брутто · $convertedStr г нетто$wasteNote');
+    final from = gross ? 'нетто' : 'брутто';
+    final to = gross ? 'брутто' : 'нетто';
+    _showDelta(
+      '$from $beforeStr\u00A0г → $to $convertedStr\u00A0г$wasteNote',
+      modeConversion: '$beforeStr\u00A0г → $convertedStr\u00A0г',
+    );
+    if (_hasShortReadout) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _introScroll.hasClients) _introScroll.jumpTo(0);
+      });
     }
   }
 
@@ -266,8 +305,9 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
         _wasteError = null;
       } else {
         _isEditingWaste = true;
-        _wasteInput =
-            _wastePct > 0 ? CalculationEngine.formatWastePercent(_wastePct) : '0';
+        _wasteInput = _wastePct > 0
+            ? CalculationEngine.formatWastePercent(_wastePct)
+            : '0';
         _isFreshWasteInput = true;
         _wasteError = null;
       }
@@ -288,7 +328,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     if (parsed == null || !parsed.isFinite || parsed < 0 || parsed >= 100) {
       AppHaptics.warn();
       setState(() {
-        _wasteError = 'Отходы должны быть от 0 до 99,9\u202F%';
+        _wasteError = 'Отходы должны быть от 0 до 99,9\u00A0%';
       });
       return;
     }
@@ -301,8 +341,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     if (_selectedMeasure != null && _isGross) {
       _applySelectedMeasure(showToast: false);
     }
-    _showDelta(
-        '✓ Отходы: ${CalculationEngine.formatWastePercent(parsed)} %');
+    _showDelta('✓ Отходы: ${CalculationEngine.formatWastePercent(parsed)} %');
   }
 
   void _selectMeasure(ProductMeasure measure) {
@@ -414,8 +453,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     }
     final weightOrModeChanged = !_isFreshInput ||
         _isGross != widget.initialIsGross ||
-        (canCommitGrams &&
-            (parsedGrams - widget.initialGrams).abs() >= 0.001);
+        (canCommitGrams && (parsedGrams - widget.initialGrams).abs() >= 0.001);
     if (canCommitGrams && (weightOrModeChanged || effectiveWasteChanged)) {
       widget.onConfirm(parsedGrams, _isGross);
     }
@@ -458,8 +496,9 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     final p = Palette.of(context);
     final parsedGrams =
         CalculationEngine.parseInputDouble(_currentInput) ?? 0.0;
-    final parsedWaste =
-        _isEditingWaste ? CalculationEngine.parseInputDouble(_wasteInput) : null;
+    final parsedWaste = _isEditingWaste
+        ? CalculationEngine.parseInputDouble(_wasteInput)
+        : null;
     final hasWaste = _wastePct > 0;
 
     double netGrams = parsedGrams;
@@ -554,9 +593,10 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
                 ],
               );
             }
-            return AdaptiveHost(
+            return _numpadHost(
               body: _buildIntro(p, seasonalPresets, netGrams, hasWaste),
-              stickyFooter: _buildKeypadBlock(p, canConfirm, parsedGrams),
+              keypad: _buildKeypadBlock(p, canConfirm, parsedGrams,
+                  showQuickRow: _isEditingWaste && !_hasShortReadout),
             );
           },
         ),
@@ -564,8 +604,18 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     );
   }
 
-  /// Верхняя (справочная) часть: заголовок, единица, число, нормы отходов.
-  /// Всегда в скролле — поэтому не может переполнить экран.
+  bool get _hasShortReadout {
+    final size = MediaQuery.sizeOf(context);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    return size.width >= 304 &&
+        size.width <= 390 &&
+        scale <= 2 &&
+        ((size.height <= 640 && scale >= 1.3) ||
+            (size.height <= 800 && scale >= 1.8));
+  }
+
+  /// Тело окна. В коротком окне табло имеет приоритет над настройками,
+  /// а цифровая клавиатура остаётся на месте.
   Widget _buildIntro(
     Palette p,
     List<(String, double, bool)> seasonalPresets,
@@ -576,84 +626,142 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     final media = MediaQuery.sizeOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final tightPortrait = !compactPane &&
-        (media.height < 640 || AppLayout.isLargeText(textScale));
+        (media.height <= 640 || AppLayout.isLargeText(textScale));
     final tightContent = compactPane || tightPortrait;
     final hasExtras = seasonalPresets.isNotEmpty ||
         widget.product.calculationMeasures.isNotEmpty;
     final showExtras = hasExtras && _showExtrasExpanded;
-    final gap = tightPortrait ? Space.x1 : Space.x3;
+    final shortReadout = !compactPane && _hasShortReadout;
     final horizontalPad = tightPortrait ? Space.x3 : Space.x4;
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        horizontalPad,
-        tightPortrait ? 0 : Space.x1,
-        horizontalPad,
-        tightPortrait ? Space.x1 : Space.x2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHeader(p, compact: tightContent),
-          SizedBox(height: tightPortrait ? Space.x1 : gap),
-          _buildModeSelector(p, compact: tightContent),
-          AnimatedSize(
-            duration: Motion.fast,
-            curve: Motion.ease,
-            alignment: Alignment.topCenter,
-            child: (_deltaNote != null && !_isEditingWaste)
-                ? Padding(
-                    padding: EdgeInsets.only(
-                      top: tightPortrait ? Space.x1 : Space.x2,
-                    ),
-                    child: _buildDeltaNote(p),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          SizedBox(height: tightPortrait ? Space.x1 : gap),
-          _buildReadout(p, net, hasWaste, tight: tightContent),
-          if (hasExtras) ...[
-            const SizedBox(height: Space.x1),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: const ValueKey('numpad-extras-toggle'),
-                onPressed: () {
-                  AppHaptics.toggle();
-                  setState(() => _showExtrasExpanded = !_showExtrasExpanded);
-                },
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: Space.x2),
-                ),
-                icon: Icon(
-                  _showExtrasExpanded
-                      ? Icons.expand_less_rounded
-                      : Icons.tune_rounded,
-                  size: IconSizes.xs,
-                ),
-                label: Text(
-                  _showExtrasExpanded ? 'Скрыть меры и сезон' : 'Меры и сезон',
-                ),
-              ),
+    final header = _buildHeader(
+      p,
+      compact: tightContent,
+      includeKcalRow: !shortReadout,
+    );
+    final kcalRow = shortReadout ? _buildKcalHeaderRow(p) : null;
+    final extras = <Widget>[
+      if (hasExtras) ...[
+        const SizedBox(height: Space.x1),
+        Align(
+          key: showExtras ? _expandedExtras : null,
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('numpad-extras-toggle'),
+            onPressed: () {
+              AppHaptics.toggle();
+              setState(() => _showExtrasExpanded = !_showExtrasExpanded);
+              if (_showExtrasExpanded) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final target = _expandedExtras.currentContext;
+                  if (target != null)
+                    Scrollable.ensureVisible(
+                      target,
+                      duration: Motion.base,
+                      curve: Motion.ease,
+                      alignment: 0,
+                    );
+                });
+              }
+            },
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: Space.x2),
             ),
-          ],
-          if (showExtras) ...[
-            SizedBox(height: Space.x2),
-            if (seasonalPresets.isNotEmpty) ...[
-              _buildSectionLabel(p, 'Отходы по сезону'),
-              const SizedBox(height: Space.x2),
-              _buildWasteChips(p, seasonalPresets),
-              const SizedBox(height: Space.x3),
-            ],
-            if (widget.product.calculationMeasures.isNotEmpty) ...[
-              _buildSectionLabel(p, 'Бытовые меры'),
-              const SizedBox(height: Space.x2),
-              _buildMeasures(p),
-            ],
-          ],
+            icon: Icon(
+              _showExtrasExpanded
+                  ? Icons.expand_less_rounded
+                  : Icons.tune_rounded,
+              size: IconSizes.xs,
+            ),
+            label: Text(
+              _showExtrasExpanded ? 'Скрыть меры и сезон' : 'Меры и сезон',
+            ),
+          ),
+        ),
+      ],
+      if (showExtras) ...[
+        const SizedBox(height: Space.x2),
+        if (seasonalPresets.isNotEmpty) ...[
+          _buildSectionLabel(p, 'Отходы по сезону'),
+          const SizedBox(height: Space.x2),
+          _buildWasteChips(p, seasonalPresets),
+          const SizedBox(height: Space.x3),
         ],
-      ),
+        if (widget.product.calculationMeasures.isNotEmpty) ...[
+          _buildSectionLabel(p, 'Бытовые меры'),
+          const SizedBox(height: Space.x2),
+          _buildMeasures(p),
+        ],
+      ],
+    ];
+    final primary = <Widget>[
+      if (showExtras || compactPane) header,
+      if (!shortReadout || !_isEditingWaste) ...[
+        _buildModeSelector(p, compact: tightContent),
+        const SizedBox(height: Space.x1),
+      ],
+      if (!showExtras)
+        _buildReadout(p, net, hasWaste,
+            tight: tightContent, pinned: shortReadout),
+      if (!compactPane && (!_isEditingWaste || shortReadout)) ...[
+        const SizedBox(height: Space.x3),
+        _NumpadQuickRow(quickItems: _quickItemsForCurrentMode(), inset: false),
+      ],
+      if (!shortReadout)
+        AnimatedSize(
+          duration: Motion.fast,
+          curve: Motion.ease,
+          alignment: Alignment.topCenter,
+          child: (_deltaNote != null && !_isEditingWaste)
+              ? Padding(
+                  padding: const EdgeInsets.only(top: Space.x2),
+                  child: _buildDeltaNote(p))
+              : const SizedBox.shrink(),
+        ),
+    ];
+    Widget stack(List<Widget> children) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(horizontalPad, 0, horizontalPad, Space.x1),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final scrollBody = SingleChildScrollView(
+          key: const ValueKey('numpad-body-scroll'),
+          controller: _introScroll,
+          primary: false,
+          child: stack([
+            ...primary,
+            if (shortReadout && !_isEditingWaste && !showExtras) ...[
+              if (kcalRow != null) ...[
+                const SizedBox(height: Space.x1),
+                kcalRow,
+              ],
+              const SizedBox(height: Space.x2),
+              InstrumentSlab(
+                padding: const EdgeInsets.all(Space.x2),
+                child:
+                    _buildLiveMacrosRow(p, net.isFinite && net > 0 ? net : 0),
+              ),
+            ],
+            ...extras,
+          ]),
+        );
+        final fixed = <Widget>[
+          if (showExtras) ...[
+            _buildReadout(p, net, hasWaste, tight: true, pinned: true),
+            const SizedBox(height: Space.x1),
+          ] else if (!compactPane) ...[
+            header,
+            const SizedBox(height: Space.x1),
+          ],
+        ];
+        if (!constraints.hasBoundedHeight) {
+          return stack([...fixed, scrollBody]);
+        }
+        return stack([...fixed, Flexible(child: scrollBody)]);
+      }),
     );
   }
 
@@ -661,23 +769,23 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     return _isEditingWaste
         ? <_QuickItem>[
             (
-              label: '0%',
-              semanticsLabel: 'Установить отходы 0%',
+              label: '0\u00A0%',
+              semanticsLabel: 'Установить отходы 0\u00A0%',
               onTap: () => _applyWastePreset('0'),
             ),
             (
-              label: '15%',
-              semanticsLabel: 'Установить отходы 15%',
+              label: '15\u00A0%',
+              semanticsLabel: 'Установить отходы 15\u00A0%',
               onTap: () => _applyWastePreset('15'),
             ),
             (
-              label: '25%',
-              semanticsLabel: 'Установить отходы 25%',
+              label: '25\u00A0%',
+              semanticsLabel: 'Установить отходы 25\u00A0%',
               onTap: () => _applyWastePreset('25'),
             ),
             (
-              label: '35%',
-              semanticsLabel: 'Установить отходы 35%',
+              label: '35\u00A0%',
+              semanticsLabel: 'Установить отходы 35\u00A0%',
               onTap: () => _applyWastePreset('35'),
             ),
           ]
@@ -736,161 +844,194 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     );
   }
 
-  Widget _buildHeader(Palette p, {bool compact = false}) {
+  Widget _buildKcalHeaderRow(Palette p) {
+    final calcKcal = UiFormat.productKcal(widget.product);
+    final sourceNote = UiFormat.sourceKcalFootnote(widget.product);
+    final kcalInfo = sourceNote == null
+        ? null
+        : IconButton(
+            key: const ValueKey('numpad-kcal-info'),
+            tooltip: 'Почему калорийность отличается от справочника?',
+            icon: Icon(Icons.info_outline_rounded,
+                size: IconSizes.xs, color: p.inkSecondary),
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Калорийность продукта'),
+                content: Text(
+                  'Для расчёта блюда используется формула 4/9/4: '
+                  'белки × 4 + жиры × 9 + углеводы × 4. '
+                  'На 100 г получается ${UiFormat.kcal(calcKcal)}; '
+                  'в справочнике — ${UiFormat.kcal(widget.product.kcal)}. '
+                  'Значение источника может учитывать другие компоненты '
+                  'и правила округления.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Закрыть'),
+                  ),
+                ],
+              ),
+            ),
+          );
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '${UiFormat.kcal(calcKcal)} / 100 г · '
+            '${SourceLabel.of(widget.product.source, fallback: widget.product.source)}',
+            key: const ValueKey('numpad-kcal-header'),
+            style: AppTypography.caption.copyWith(color: p.inkMuted),
+          ),
+        ),
+        if (kcalInfo != null) kcalInfo,
+      ],
+    );
+  }
+
+  Widget _buildHeader(Palette p,
+      {bool compact = false, bool includeKcalRow = true}) {
     final canPop = Navigator.canPop(context);
     final hasEditActions = widget.isEditing &&
         (widget.onEditLoss != null ||
             widget.onReplaceProduct != null ||
             widget.onAddAsNewRow != null ||
             widget.onDelete != null);
-    final calcKcal = UiFormat.productKcal(widget.product);
-    final sourceNote = UiFormat.sourceKcalFootnote(widget.product);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.product.name,
-                style: (compact ? AppTypography.headline : AppTypography.title)
-                    .copyWith(color: p.ink),
-                maxLines: compact ? 1 : 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (!compact) ...[
-                const SizedBox(height: Space.x1),
-                Text(
-                  '${CalculationEngine.formatKcal(calcKcal)} ккал / 100 г · ${SourceLabel.of(widget.product.source, fallback: widget.product.source)}',
-                  style: AppTypography.caption.copyWith(color: p.inkMuted),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (sourceNote != null)
-                  Text(
-                    sourceNote,
-                    style: AppTypography.caption.copyWith(color: p.inkMuted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+    final actions = <Widget>[
+      if (compact)
+        IconButton(
+          key: const ValueKey('numpad-full-name'),
+          tooltip: 'Полное название',
+          icon: Icon(Icons.unfold_more_rounded,
+              key: const ValueKey('numpad-name-disclosure'),
+              size: IconSizes.xs,
+              color: p.accent),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Название продукта'),
+              content: SingleChildScrollView(child: Text(widget.product.name)),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Закрыть')),
               ],
-            ],
+            ),
           ),
         ),
-        if (hasEditActions) ...[
-          const SizedBox(width: Space.x1),
-          PopupMenuButton<String>(
-            key: const ValueKey('numpad-more-btn'),
-            tooltip: 'Действия с ингредиентом',
-            icon: Icon(Icons.more_vert_rounded, color: p.inkSecondary),
-            onSelected: (value) {
-              if (value == 'loss') {
-                AppHaptics.toggle();
-                _commitPendingChangesBeforeAction();
-                widget.onEditLoss?.call();
-              } else if (value == 'replace') {
-                _replaceProduct();
-              } else if (value == 'add_new') {
-                final parsed =
-                    CalculationEngine.parseInputDouble(_currentInput) ?? 0.0;
-                if (parsed >= .1 &&
-                    parsed <= CalculationValidation.maxCustomYieldGrams) {
-                  AppHaptics.commit();
-                  if (_wastePct != widget.product.wastePct) {
-                    widget.onProductUpdated
-                        ?.call(widget.product.copyWith(wastePct: _wastePct));
-                  }
-                  widget.onAddAsNewRow?.call(parsed, _isGross);
-                  if (mounted && Navigator.canPop(context)) {
-                    Navigator.pop(context);
-                  }
+      if (hasEditActions) ...[
+        const SizedBox(width: Space.x1),
+        PopupMenuButton<String>(
+          key: const ValueKey('numpad-more-btn'),
+          tooltip: 'Действия с ингредиентом',
+          padding: EdgeInsets.zero,
+          icon: Icon(Icons.more_vert_rounded, color: p.inkSecondary),
+          onSelected: (value) {
+            if (value == 'loss') {
+              AppHaptics.toggle();
+              _commitPendingChangesBeforeAction();
+              widget.onEditLoss?.call();
+            } else if (value == 'replace') {
+              _replaceProduct();
+            } else if (value == 'add_new') {
+              final parsed =
+                  CalculationEngine.parseInputDouble(_currentInput) ?? 0.0;
+              if (parsed >= .1 &&
+                  parsed <= CalculationValidation.maxCustomYieldGrams) {
+                AppHaptics.commit();
+                if (_wastePct != widget.product.wastePct) {
+                  widget.onProductUpdated
+                      ?.call(widget.product.copyWith(wastePct: _wastePct));
                 }
-              } else if (value == 'delete') {
-                _deleteFromDish();
+                widget.onAddAsNewRow?.call(parsed, _isGross);
+                if (mounted && Navigator.canPop(context)) {
+                  Navigator.pop(context);
+                }
               }
-            },
-            itemBuilder: (_) => [
-              if (widget.onEditLoss != null)
-                const PopupMenuItem<String>(
-                  key: ValueKey('numpad-edit-loss'),
-                  value: 'loss',
-                  child: Row(
-                    children: [
-                      Icon(Icons.tune_rounded, size: IconSizes.btn),
-                      SizedBox(width: Space.x2),
-                      Expanded(child: Text('Группа и обработка')),
-                    ],
-                  ),
+            } else if (value == 'delete') {
+              _deleteFromDish();
+            }
+          },
+          itemBuilder: (_) => [
+            if (widget.onEditLoss != null)
+              const PopupMenuItem<String>(
+                key: ValueKey('numpad-edit-loss'),
+                value: 'loss',
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: IconSizes.btn),
+                    SizedBox(width: Space.x2),
+                    Expanded(child: Text('Группа и обработка')),
+                  ],
                 ),
-              if (widget.onReplaceProduct != null)
-                const PopupMenuItem<String>(
-                  key: ValueKey('numpad-replace-product'),
-                  value: 'replace',
-                  child: Row(
-                    children: [
-                      Icon(Icons.swap_horiz_rounded, size: IconSizes.btn),
-                      SizedBox(width: Space.x2),
-                      Expanded(child: Text('Заменить продукт')),
-                    ],
-                  ),
+              ),
+            if (widget.onReplaceProduct != null)
+              const PopupMenuItem<String>(
+                key: ValueKey('numpad-replace-product'),
+                value: 'replace',
+                child: Row(
+                  children: [
+                    Icon(Icons.swap_horiz_rounded, size: IconSizes.btn),
+                    SizedBox(width: Space.x2),
+                    Expanded(child: Text('Заменить продукт')),
+                  ],
                 ),
-              if (widget.onAddAsNewRow != null)
-                const PopupMenuItem<String>(
-                  key: ValueKey('numpad-add-new-row'),
-                  value: 'add_new',
-                  child: Row(
-                    children: [
-                      Icon(Icons.playlist_add_rounded, size: IconSizes.btn),
-                      SizedBox(width: Space.x2),
-                      Expanded(child: Text('Добавить ещё строкой')),
-                    ],
-                  ),
+              ),
+            if (widget.onAddAsNewRow != null)
+              const PopupMenuItem<String>(
+                key: ValueKey('numpad-add-new-row'),
+                value: 'add_new',
+                child: Row(
+                  children: [
+                    Icon(Icons.playlist_add_rounded, size: IconSizes.btn),
+                    SizedBox(width: Space.x2),
+                    Expanded(child: Text('Добавить ещё строкой')),
+                  ],
                 ),
-              if (widget.onDelete != null)
-                PopupMenuItem<String>(
-                  key: const ValueKey('numpad-delete'),
-                  value: 'delete',
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.delete_outline_rounded,
-                        size: IconSizes.btn,
-                        color: p.danger,
+              ),
+            if (widget.onDelete != null)
+              PopupMenuItem<String>(
+                key: const ValueKey('numpad-delete'),
+                value: 'delete',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.delete_outline_rounded,
+                      size: IconSizes.btn,
+                      color: p.danger,
+                    ),
+                    const SizedBox(width: Space.x2),
+                    Expanded(
+                      child: Text(
+                        'Удалить из блюда',
+                        style: TextStyle(color: p.danger),
                       ),
-                      const SizedBox(width: Space.x2),
-                      Expanded(
-                        child: Text(
-                          'Удалить из блюда',
-                          style: TextStyle(color: p.danger),
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-            ],
-          ),
-        ],
-        if (canPop) ...[
-          const SizedBox(width: Space.x1),
-          IconButton(
-            onPressed: () => Navigator.maybePop(context),
-            tooltip: 'Закрыть',
-            constraints: const BoxConstraints(
-              minWidth: kMinTapTarget,
-              minHeight: kMinTapTarget,
-            ),
-            icon: Icon(
-              Icons.close_rounded,
-              size: IconSizes.md,
-              color: p.inkSecondary,
-            ),
-          ),
-        ] else if (!hasEditActions && !compact) ...[
-          const SizedBox(width: Space.x2),
-          SourceBadge(source: widget.product.source, compact: true),
-        ],
+              ),
+          ],
+        ),
+      ],
+    ];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppSheetHeader(
+          title: widget.product.name,
+          compactTitle: compact,
+          fullWidthTitle: false,
+          padding: EdgeInsets.zero,
+          showHandle: _showNumpadHandle(context),
+          // The shared header owns the close action.
+          onClose: canPop ? () => Navigator.maybePop(context) : null,
+          trailing: actions.isEmpty
+              ? null
+              : Row(mainAxisSize: MainAxisSize.min, children: actions),
+        ),
+        if (includeKcalRow) _buildKcalHeaderRow(p),
       ],
     );
   }
@@ -914,6 +1055,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
       child: SizedBox(
         width: double.infinity,
         child: SegmentedButton<bool>(
+          key: const ValueKey('numpad-mode'),
           showSelectedIcon: false,
           style: resolvedStyle,
           segments: const [
@@ -964,7 +1106,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
           Expanded(
             child: Text(
               _deltaNote ?? '',
-              style: AppTypography.numSm.copyWith(
+              style: AppTypography.caption.copyWith(
                 color: p.accent,
                 fontWeight: FontWeight.w700,
               ),
@@ -980,6 +1122,7 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     double net,
     bool hasWaste, {
     bool tight = false,
+    bool pinned = false,
   }) {
     final displayText = _isEditingWaste ? _wasteInput : _currentInput;
     final isFresh = _isEditingWaste ? _isFreshWasteInput : _isFreshInput;
@@ -992,28 +1135,46 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
       isFresh: isFresh,
       tight: tight,
       onClear: _onClear,
-      headerNote: _isEditingWaste
-          ? 'Процент отходов при обработке (0–99,9\u202F%)'
-          : null,
-      freshHint: (isFresh && !_isEditingWaste && !tight)
-          ? 'цифра заменит значение · +г прибавит'
-          : null,
+      leading: !pinned
+          ? null
+          : (_isEditingWaste
+              ? IconButton(
+                  key: const ValueKey('waste-edit-cancel'),
+                  tooltip: 'Отмена',
+                  color: p.slabAccent,
+                  onPressed: _toggleWasteEdit,
+                  icon: const Icon(Icons.close_rounded),
+                )
+              : (hasWaste || _isGross)
+                  ? IconButton(
+                      key: const ValueKey('waste-edit-toggle'),
+                      tooltip:
+                          'Отходы ${CalculationEngine.formatWastePercent(_wastePct)}\u00A0% · изменить',
+                      onPressed: _toggleWasteEdit,
+                      color: p.slabAccent,
+                      icon: const Icon(Icons.percent_rounded),
+                    )
+                  : null),
+      headerNote: _isEditingWaste ? 'Отходы, 0–99,9\u00A0%' : null,
+      freshHint: null,
       footer: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (_isEditingWaste)
-            _buildWasteEditCaption(p)
+            _buildWasteEditCaption(p, pinned: pinned)
           else ...[
-            _buildLiveCaption(p, net, hasWaste, tight: tight),
-            SizedBox(height: tight ? Space.x1 : Space.x2),
-            _buildLiveMacrosRow(p, safeNet),
+            _buildLiveCaption(p, net, hasWaste, tight: tight, pinned: pinned),
+            if (!pinned) ...[
+              SizedBox(height: tight ? Space.x1 : Space.x2),
+              _buildLiveMacrosRow(p, safeNet),
+            ],
           ],
         ],
       ),
     );
   }
 
-  Widget _buildWasteEditCaption(Palette p) {
+  Widget _buildWasteEditCaption(Palette p, {required bool pinned}) {
     return Semantics(
       liveRegion: true,
       child: Wrap(
@@ -1023,22 +1184,27 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
         runSpacing: Space.x1,
         children: [
           Text(
-            _wasteError ?? 'масса: $_currentInput г · нажмите «Готово»',
+            _wasteError == null
+                ? (pinned
+                    ? 'Масса: $_currentInput\u00A0г'
+                    : 'Масса: $_currentInput\u00A0г · нажмите «Готово»')
+                : (pinned ? 'От 0 до 99,9\u00A0%' : _wasteError!),
             textAlign: TextAlign.center,
             style: AppTypography.numSm.copyWith(
               color: _wasteError != null ? p.slabDanger : p.slabSecondary,
             ),
           ),
-          TextButton(
-            key: const ValueKey('waste-edit-cancel'),
-            onPressed: _toggleWasteEdit,
-            style: TextButton.styleFrom(
-              foregroundColor: p.slabAccent,
-              minimumSize: const Size(kMinTapTarget, kMinTapTarget),
-              padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+          if (!pinned)
+            TextButton(
+              key: const ValueKey('waste-edit-cancel'),
+              onPressed: _toggleWasteEdit,
+              style: TextButton.styleFrom(
+                foregroundColor: p.slabAccent,
+                minimumSize: const Size(kMinTapTarget, kMinTapTarget),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+              ),
+              child: const Text('Отмена'),
             ),
-            child: const Text('Отмена'),
-          ),
         ],
       ),
     );
@@ -1049,17 +1215,33 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
     double net,
     bool hasWaste, {
     bool tight = false,
+    bool pinned = false,
   }) {
     final String text;
     final bool ok;
+    if (pinned && _modeConversion != null) {
+      return Semantics(
+        liveRegion: true,
+        label: _deltaNote,
+        excludeSemantics: true,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(_modeConversion!,
+              key: const ValueKey('numpad-conversion'),
+              style: AppTypography.caption.copyWith(color: p.slabSecondary)),
+        ),
+      );
+    }
     if (_isGross && hasWaste) {
-      text = '✓ съедобная часть ${CalculationEngine.formatGrams(net)} г';
+      final mass = '${CalculationEngine.formatGrams(net)}\u00A0г';
+      text = pinned ? 'Нетто: $mass' : '✓ съедобная часть $mass';
       ok = true;
     } else if (_isGross) {
-      text = 'отходы не заданы — брутто равно нетто';
+      text =
+          pinned ? 'Нетто = брутто' : 'отходы не заданы — брутто равно нетто';
       ok = false;
     } else {
-      text = '✓ чистая масса нетто';
+      text = pinned ? 'Масса нетто' : '✓ чистая масса нетто';
       ok = true;
     }
     return Semantics(
@@ -1073,25 +1255,32 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
           Text(
             text,
             textAlign: TextAlign.center,
-            style: (tight ? AppTypography.caption : AppTypography.numSm)
-                .copyWith(
+            style:
+                (tight ? AppTypography.caption : AppTypography.numSm).copyWith(
               color: ok ? p.slabSecondary : p.slabWarning,
             ),
           ),
-          if (hasWaste || _isGross)
-            TextButton(
+          if (!pinned && (hasWaste || _isGross))
+            OutlinedButton.icon(
               key: const ValueKey('waste-edit-toggle'),
               onPressed: _toggleWasteEdit,
-              style: TextButton.styleFrom(
+              style: OutlinedButton.styleFrom(
                 foregroundColor: p.slabAccent,
+                backgroundColor: p.slabSurface,
+                side: BorderSide(color: p.slabAccent.withOpacity(0.55)),
                 minimumSize: const Size(kMinTapTarget, kMinTapTarget),
                 padding: EdgeInsets.symmetric(
-                  horizontal: tight ? Space.x1 : Space.x2,
+                  horizontal: tight ? Space.x2 : Space.x3,
                 ),
-                textStyle: tight ? AppTypography.caption : null,
+                textStyle: tight ? AppTypography.caption : AppTypography.label,
               ),
-              child: Text(
-                'отходы ${CalculationEngine.formatWastePercent(_wastePct)} % · изменить',
+              icon: Icon(
+                Icons.edit_outlined,
+                size: IconSizes.xs,
+                color: p.slabAccent,
+              ),
+              label: Text(
+                'Отходы ${CalculationEngine.formatWastePercent(_wastePct)}\u00A0%',
               ),
             ),
         ],
@@ -1166,25 +1355,50 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
   }
 
   Widget _buildWasteChips(Palette p, List<(String, double, bool)> presets) {
-    return Wrap(
-      spacing: Space.x2,
-      runSpacing: Space.x2,
-      children: presets.map((preset) {
-        final isSelected = (_wastePct - preset.$2).abs() < 0.01;
-        final pctLabel =
-            '${CalculationEngine.formatWastePercent(preset.$2)} %';
-        return _TapChip(
-          key: ValueKey('waste-${preset.$1}'),
-          selected: isSelected,
-          accent: p.accent,
-          label: preset.$1,
-          trailing: pctLabel,
-          season: preset.$3,
-          semanticsLabel: 'Установить отходы ${preset.$1} $pctLabel',
-          onTap: () => _setWastePct(preset.$2),
-        );
-      }).toList(),
-    );
+    final tiles = presets.map((preset) {
+      final isSelected = (_wastePct - preset.$2).abs() < 0.01;
+      final pctLabel =
+          '${CalculationEngine.formatWastePercent(preset.$2)}\u00A0%';
+      return _TapChip(
+        key: ValueKey('waste-${preset.$1}'),
+        selected: isSelected,
+        accent: p.accent,
+        label: preset.$1,
+        trailing: pctLabel,
+        season: preset.$3,
+        semanticsLabel: 'Установить отходы ${preset.$1} $pctLabel',
+        onTap: () => _setWastePct(preset.$2),
+      );
+    }).toList();
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final textScale = MediaQuery.textScalerOf(context).scale(1);
+      final columns =
+          constraints.maxWidth < 320 || AppLayout.isLargeText(textScale)
+              ? 2
+              : 3;
+      final width = (constraints.maxWidth - Space.x2 * (columns - 1)) / columns;
+      return Column(
+        children: [
+          for (var start = 0; start < tiles.length; start += columns) ...[
+            if (start > 0) const SizedBox(height: Space.x2),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var column = 0;
+                      column < columns && start + column < tiles.length;
+                      column++) ...[
+                    if (column > 0) const SizedBox(width: Space.x2),
+                    SizedBox(width: width, child: tiles[start + column]),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      );
+    });
   }
 
   Widget _buildMeasures(Palette p) {
@@ -1232,14 +1446,16 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
                   children: [
                     IconButton(
                       key: const ValueKey('measure-dec'),
-                      onPressed:
-                          _measureCount > 1 ? () => _stepMeasureCount(-1) : null,
+                      onPressed: _measureCount > 1
+                          ? () => _stepMeasureCount(-1)
+                          : null,
                       tooltip: 'Уменьшить количество мер',
                       constraints: const BoxConstraints(
                         minWidth: kMinTapTarget,
                         minHeight: kMinTapTarget,
                       ),
-                      icon: const Icon(Icons.remove_rounded, size: IconSizes.md),
+                      icon:
+                          const Icon(Icons.remove_rounded, size: IconSizes.md),
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: Space.x1),
@@ -1251,8 +1467,9 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
                     ),
                     IconButton(
                       key: const ValueKey('measure-inc'),
-                      onPressed:
-                          _measureCount < 99 ? () => _stepMeasureCount(1) : null,
+                      onPressed: _measureCount < 99
+                          ? () => _stepMeasureCount(1)
+                          : null,
                       tooltip: 'Увеличить количество мер',
                       constraints: const BoxConstraints(
                         minWidth: kMinTapTarget,
@@ -1283,7 +1500,6 @@ class _CustomNumpadSheetState extends State<CustomNumpadSheet> {
       ],
     );
   }
-
 }
 
 (String next, bool nextFresh) _appendNumpadKeyValue(
@@ -1326,6 +1542,7 @@ class WeightReadout extends StatelessWidget {
   final String? headerNote;
   final String? freshHint;
   final Widget? footer;
+  final Widget? leading;
 
   const WeightReadout({
     super.key,
@@ -1337,6 +1554,7 @@ class WeightReadout extends StatelessWidget {
     this.headerNote,
     this.freshHint,
     this.footer,
+    this.leading,
   });
 
   @override
@@ -1366,7 +1584,7 @@ class WeightReadout extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const SizedBox(width: kMinTapTarget),
+              SizedBox(width: kMinTapTarget, child: leading),
               Expanded(
                 child: Semantics(
                   liveRegion: true,
@@ -1379,13 +1597,13 @@ class WeightReadout extends StatelessWidget {
                         vertical: tight ? 0 : Space.x1,
                       ),
                       decoration: BoxDecoration(
-                        color: isFresh ? p.slabSurface : Colors.transparent,
+                        color: isFresh ? p.slabSurface : p.slab.withOpacity(0),
                         borderRadius: Radii.chipAll,
                       ),
                       child: AnimatedSwitcher(
                         duration: Duration.zero,
                         child: Text(
-                          valueText,
+                          UiFormat.numberText(valueText),
                           key: ValueKey<String>(valueText),
                           textAlign: TextAlign.center,
                           maxLines: 1,
@@ -1400,11 +1618,13 @@ class WeightReadout extends StatelessWidget {
                     );
                     final unitText = Text(
                       unit,
-                      style: AppTypography.title.copyWith(color: p.slabSecondary),
+                      style:
+                          AppTypography.title.copyWith(color: p.slabSecondary),
                     );
                     if (tight) {
                       return ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 44),
+                        constraints: const BoxConstraints(
+                            maxHeight: Space.x10 + Space.x1),
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Row(
@@ -1433,30 +1653,39 @@ class WeightReadout extends StatelessWidget {
                   }(),
                 ),
               ),
-              SizedBox(
-                key: const ValueKey('key-C'),
-                width: kMinTapTarget,
-                height: kMinTapTarget,
-                child: TactilePress(
-                  child: MergeSemantics(
-                    child: Semantics(
-                      button: true,
-                      label: 'Сбросить значение',
-                      child: Material(
-                        color: p.slabSurface,
-                        borderRadius: Radii.fieldAll,
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: onClear,
+              Builder(builder: (context) {
+                final isZero = valueText == '0';
+                return SizedBox(
+                  key: const ValueKey('key-C'),
+                  width: kMinTapTarget,
+                  height: kMinTapTarget,
+                  child: TactilePress(
+                    enabled: !isZero,
+                    child: MergeSemantics(
+                      child: Semantics(
+                        button: true,
+                        enabled: !isZero,
+                        label: 'Сбросить значение',
+                        child: Material(
+                          color: isZero
+                              ? p.slabSurface.withOpacity(0.45)
+                              : p.slabSurface,
                           borderRadius: Radii.fieldAll,
-                          child: ExcludeSemantics(
-                            child: Center(
-                              child: Text(
-                                'C',
-                                maxLines: 1,
-                                style: AppTypography.headline.copyWith(
-                                  color: p.slabDanger,
-                                  fontWeight: FontWeight.w700,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: isZero ? null : onClear,
+                            borderRadius: Radii.fieldAll,
+                            child: ExcludeSemantics(
+                              child: Center(
+                                child: Text(
+                                  'C',
+                                  maxLines: 1,
+                                  style: AppTypography.headline.copyWith(
+                                    color: isZero
+                                        ? p.slabSecondary.withOpacity(0.4)
+                                        : p.slabDanger,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1465,8 +1694,8 @@ class WeightReadout extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              }),
             ],
           ),
           if (freshHint != null) ...[
@@ -1496,10 +1725,12 @@ typedef _QuickItem = ({
 class _NumpadQuickRow extends StatelessWidget {
   final List<_QuickItem> quickItems;
   final bool compact;
+  final bool inset;
 
   const _NumpadQuickRow({
     required this.quickItems,
     this.compact = false,
+    this.inset = true,
   });
 
   @override
@@ -1511,47 +1742,74 @@ class _NumpadQuickRow extends StatelessWidget {
         AppLayout.isNarrow(media.width) && AppLayout.isLargeText(scaler);
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: compact || compactQuick ? Space.x2 : Space.x4,
+        horizontal:
+            !inset ? 0 : (compact || compactQuick ? Space.x2 : Space.x4),
       ),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < quickItems.length; i++) ...[
-              if (i > 0) const SizedBox(width: Space.x1),
-              Expanded(
-                child: TactilePress(
-                  child: Material(
-                    color: p.accentSoft,
-                    borderRadius: Radii.fieldAll,
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: quickItems[i].onTap,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final style = DefaultTextStyle.of(context)
+            .style
+            .merge(AppTypography.numSm)
+            .copyWith(
+                inherit: false, color: p.accent, fontWeight: FontWeight.w700);
+        final painter = TextPainter(
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        );
+        var widest = 0.0;
+        for (final item in quickItems) {
+          painter.text = TextSpan(text: item.label, style: style);
+          painter.layout();
+          if (painter.width > widest) widest = painter.width;
+        }
+        painter.dispose();
+        final available =
+            (constraints.maxWidth - Space.x1 * (quickItems.length - 1)) /
+                    quickItems.length -
+                2 * Space.x1 -
+                1.5;
+        final factor = widest <= available
+            ? 1.0
+            : (available / widest).clamp(.25, 1.0).toDouble();
+        final scale = TextScaler.linear(
+            MediaQuery.textScalerOf(context).scale(style.fontSize!) /
+                style.fontSize! *
+                factor);
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < quickItems.length; i++) ...[
+                if (i > 0) const SizedBox(width: Space.x1),
+                Expanded(
+                  child: TactilePress(
+                    child: Material(
+                      color: p.accentSoft,
                       borderRadius: Radii.fieldAll,
-                      child: Semantics(
-                        button: true,
-                        label: quickItems[i].semanticsLabel,
-                        child: ExcludeSemantics(
-                          child: Container(
-                            constraints: const BoxConstraints(
-                              minHeight: kMinTapTarget,
-                            ),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Space.x1,
-                              vertical: Space.x1,
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: quickItems[i].onTap,
+                        borderRadius: Radii.fieldAll,
+                        child: Semantics(
+                          button: true,
+                          label: quickItems[i].semanticsLabel,
+                          child: ExcludeSemantics(
+                            child: Container(
+                              constraints: const BoxConstraints(
+                                minHeight: kMinTapTarget,
+                              ),
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: Space.x1,
+                                vertical: Space.x1,
+                              ),
                               child: Text(
                                 quickItems[i].label,
+                                textScaler: scale,
                                 maxLines: 1,
                                 softWrap: false,
                                 textAlign: TextAlign.center,
-                                style: AppTypography.numSm.copyWith(
-                                  color: p.accent,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                style: style,
                               ),
                             ),
                           ),
@@ -1560,11 +1818,11 @@ class _NumpadQuickRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
-        ),
-      ),
+          ),
+        );
+      }),
     );
   }
 }
@@ -1623,16 +1881,16 @@ class _NumpadKeypadBlock extends StatelessWidget {
       ['1', '2', '3'],
       ['4', '5', '6'],
       ['7', '8', '9'],
-      ['⌫', '0', ','],
+      [',', '0', '⌫'],
     ];
     final scaler = MediaQuery.textScalerOf(context).scale(1);
     final keyGap = (compactLandscape || shortHeight) ? Space.x1 : Space.x2;
     final double keyHeight = shortHeight
         ? kMinTapTarget
-        : (48.0 * (scaler > 1.3 ? 1.12 : 1.0))
-            .clamp(kMinTapTarget, 52.0)
+        : (kMinTapTarget * (scaler > 1.3 ? 1.12 : 1.0))
+            .clamp(kMinTapTarget, kMinTapTarget + Space.x1)
             .toDouble();
-    final confirmHeight = shortHeight ? kMinTapTarget : 56.0;
+    final confirmHeight = shortHeight ? kMinTapTarget : Space.minRowHeight;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1668,7 +1926,7 @@ class _NumpadKeypadBlock extends StatelessWidget {
   Widget _buildKey(Palette p, String k, double height) {
     final isBackspace = k == '⌫';
     return SizedBox(
-      key: ValueKey('key-$k'),
+      key: ValueKey(isBackspace ? 'key-backspace' : 'key-$k'),
       height: height,
       child: TactilePress(
         child: MergeSemantics(
@@ -1678,6 +1936,7 @@ class _NumpadKeypadBlock extends StatelessWidget {
                 ? 'Удалить символ. Долгое нажатие — сброс'
                 : (k == ',' ? 'запятая' : k),
             child: Material(
+              key: isBackspace ? const ValueKey('key-⌫') : null,
               color: p.isDark ? p.raised : p.sunken,
               borderRadius: Radii.fieldAll,
               clipBehavior: Clip.antiAlias,
@@ -1779,6 +2038,7 @@ class SimpleGramsNumpadSheet extends StatefulWidget {
 class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
   late String _input;
   bool _isFresh = true;
+  bool _hasUserInput = false;
 
   @override
   void initState() {
@@ -1792,6 +2052,7 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
   void _onKey(String k) {
     AppHaptics.key();
     setState(() {
+      _hasUserInput = true;
       final (next, fresh) =
           _appendNumpadKeyValue(_input, _isFresh, k, maxLength: 7);
       _input = next;
@@ -1802,6 +2063,7 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
   void _onBackspace() {
     AppHaptics.key();
     setState(() {
+      _hasUserInput = true;
       final (next, fresh) = _backspaceNumpadString(_input);
       _input = next;
       _isFresh = fresh;
@@ -1811,6 +2073,7 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
   void _onClear() {
     AppHaptics.error();
     setState(() {
+      _hasUserInput = true;
       _input = '0';
       _isFresh = true;
     });
@@ -1821,6 +2084,7 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
     final val = CalculationEngine.parseInputDouble(_input) ?? 0.0;
     final next = (val + delta).clamp(widget.minGrams, widget.maxGrams);
     setState(() {
+      _hasUserInput = true;
       _input = CalculationEngine.formatGrams(next);
       _isFresh = false;
     });
@@ -1836,8 +2100,8 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
       media.height,
       textScale,
     );
-    final tightPortrait = !sideBySide &&
-        (media.height < 640 || AppLayout.isLargeText(textScale));
+    final tightPortrait =
+        !sideBySide && (media.height < 640 || AppLayout.isLargeText(textScale));
     final parsed = CalculationEngine.parseInputDouble(_input);
     final canConfirm = parsed != null &&
         parsed.isFinite &&
@@ -1855,43 +2119,22 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.title,
-                      style: AppTypography.title.copyWith(color: p.ink),
-                    ),
-                    if (widget.subtitle != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: Space.x1),
-                        child: Text(
-                          widget.subtitle!,
-                          style: AppTypography.caption
-                              .copyWith(color: p.inkMuted),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (widget.onClearValue != null && widget.initialGrams != null)
-                TextButton(
-                  onPressed: () {
-                    AppHaptics.toggle();
-                    widget.onClearValue!();
-                    Navigator.pop(context);
-                  },
-                  child: const Text('Сбросить'),
-                ),
-              IconButton(
-                onPressed: () => Navigator.maybePop(context),
-                tooltip: 'Закрыть',
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
+          AppSheetHeader(
+            title: widget.title,
+            subtitle: widget.subtitle,
+            padding: EdgeInsets.zero,
+            showHandle: _showNumpadHandle(context),
+            onClose: () => Navigator.maybePop(context),
+            trailing: widget.onClearValue != null && widget.initialGrams != null
+                ? TextButton(
+                    onPressed: () {
+                      AppHaptics.toggle();
+                      widget.onClearValue!();
+                      Navigator.maybePop(context);
+                    },
+                    child: const Text('Сбросить'),
+                  )
+                : null,
           ),
           const SizedBox(height: Space.x3),
           WeightReadout(
@@ -1900,16 +2143,24 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
             isFresh: _isFresh,
             tight: tightPortrait,
             onClear: _onClear,
-            footer: !canConfirm
-                ? Text(
-                    'Введите от ${CalculationEngine.formatGrams(widget.minGrams)} '
-                    'до ${CalculationEngine.formatGrams(widget.maxGrams)} г',
-                    textAlign: TextAlign.center,
-                    style: AppTypography.numSm.copyWith(
-                      color: p.slabDanger,
+            footer: !canConfirm && _hasUserInput
+                ? Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      'Введите от ${UiFormat.grams(widget.minGrams)} '
+                      'до ${UiFormat.grams(widget.maxGrams)} г',
+                      textAlign: TextAlign.center,
+                      style: AppTypography.numSm.copyWith(color: p.slabDanger),
                     ),
                   )
-                : null,
+                : !_hasUserInput
+                    ? Text(
+                        'Введите массу готового блюда в граммах',
+                        textAlign: TextAlign.center,
+                        style: AppTypography.numSm
+                            .copyWith(color: p.slabSecondary),
+                      )
+                    : null,
           ),
         ],
       ),
@@ -1942,6 +2193,7 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
       quickItems: quickItems,
       confirmLabel: 'Применить',
       canConfirm: canConfirm,
+      confirmMaterialKey: const ValueKey('numpad-confirm'),
       compactLandscape: sideBySide,
       showQuickRow: !sideBySide,
       onKey: _onKey,
@@ -2004,9 +2256,9 @@ class _SimpleGramsNumpadSheetState extends State<SimpleGramsNumpadSheet> {
                 ],
               );
             }
-            return AdaptiveHost(
+            return _numpadHost(
               body: bodyPane,
-              stickyFooter: keypadPane,
+              keypad: keypadPane,
             );
           },
         ),
@@ -2048,6 +2300,7 @@ class _TapChip extends StatelessWidget {
           borderRadius: Radii.chipAll,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
+            borderRadius: Radii.chipAll,
             onTap: onTap,
             child: Container(
               constraints: const BoxConstraints(minHeight: kMinTapTarget),
@@ -2104,4 +2357,3 @@ class _TapChip extends StatelessWidget {
     );
   }
 }
-

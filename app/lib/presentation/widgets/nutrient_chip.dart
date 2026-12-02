@@ -70,11 +70,7 @@ class NutrientChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unit = !showUnit
-        ? null
-        : (type == NutrientType.kcal && labelOverride == null
-            ? null
-            : type.defaultUnit);
+    final unit = showUnit ? type.defaultUnit : '';
     return InlineMacroCell(
       type: type,
       label: labelOverride,
@@ -105,6 +101,7 @@ class InlineMacroCell extends StatelessWidget {
   final bool stacked;
   final bool compact;
   final bool muted;
+  final bool dimmed;
   final bool onDarkSlab;
   final double dotSize;
   final Key? valueKey;
@@ -119,6 +116,7 @@ class InlineMacroCell extends StatelessWidget {
     this.stacked = false,
     this.compact = false,
     this.muted = false,
+    this.dimmed = false,
     this.onDarkSlab = false,
     this.dotSize = 6,
     this.valueKey,
@@ -134,6 +132,7 @@ class InlineMacroCell extends StatelessWidget {
     this.stacked = false,
     this.compact = false,
     this.muted = false,
+    this.dimmed = false,
     this.onDarkSlab = false,
     this.dotSize = 6,
     this.valueKey,
@@ -154,17 +153,25 @@ class InlineMacroCell extends StatelessWidget {
             : type!.tintOf(p));
     final showDot = type != NutrientType.kcal;
     final resolvedLabel = label ?? type!.shortLabel;
-    final hasUnit =
-        unit != null && unit!.isNotEmpty && !value.endsWith(unit!);
-    final displayValue = hasUnit ? '$value $unit' : value;
-    final valueColor = onDarkSlab
-        ? (muted ? p.slabSecondary : p.slabInk)
-        : (muted ? p.inkSecondary : p.ink);
-    final labelColor = onDarkSlab ? p.slabSecondary : p.inkSecondary;
+    final numberFirst = type == NutrientType.kcal && !stacked;
+    final resolvedUnit = unit ?? (numberFirst ? 'ккал' : null);
+    final hasUnit = resolvedUnit != null && resolvedUnit.isNotEmpty &&
+        !value.endsWith(resolvedUnit);
+    final displayValue = hasUnit ? '$value $resolvedUnit' : value;
+    final valueColor = dimmed
+        ? (onDarkSlab ? p.slabSecondary : p.inkMuted).withOpacity(0.52)
+        : (onDarkSlab
+            ? (muted ? p.slabSecondary : p.slabInk)
+            : (muted ? p.inkSecondary : p.ink));
+    final labelColor = dimmed
+        ? (onDarkSlab ? p.slabSecondary : p.inkMuted).withOpacity(0.52)
+        : (onDarkSlab ? p.slabSecondary : p.inkSecondary);
     final valueStyle =
         (compact ? AppTypography.numSm : AppTypography.num).copyWith(
       color: valueColor,
-      fontWeight: type == NutrientType.kcal ? FontWeight.w700 : FontWeight.w600,
+      fontWeight: dimmed
+          ? FontWeight.w400
+          : (type == NutrientType.kcal ? FontWeight.w700 : FontWeight.w600),
     );
 
     final a11yLabel =
@@ -182,7 +189,7 @@ class InlineMacroCell extends StatelessWidget {
             height: dotSize,
             margin: const EdgeInsets.only(right: Space.x1),
             decoration: BoxDecoration(
-              color: resolvedTint,
+              color: dimmed ? resolvedTint.withOpacity(0.45) : resolvedTint,
               shape: BoxShape.circle,
             ),
           )
@@ -197,16 +204,24 @@ class InlineMacroCell extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (dotWidget != null) dotWidget,
-                  Text(
-                    resolvedLabel,
-                    style: AppTypography.caption.copyWith(
-                      color: labelColor,
-                      fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: Text(
+                      resolvedLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.caption.copyWith(
+                        color: labelColor,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
               ),
-              valueText,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: valueText,
+              ),
             ],
           )
         : Row(
@@ -214,14 +229,15 @@ class InlineMacroCell extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (dotWidget != null) dotWidget,
-              Text(
-                '$resolvedLabel ',
-                style: (compact ? AppTypography.caption : AppTypography.label)
-                    .copyWith(
-                  color: labelColor,
-                  fontWeight: FontWeight.w500,
+              if (!numberFirst)
+                Text(
+                  '$resolvedLabel ',
+                  style: (compact ? AppTypography.caption : AppTypography.label)
+                      .copyWith(
+                    color: labelColor,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
-              ),
               Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
@@ -246,7 +262,7 @@ class InlineMacroCell extends StatelessWidget {
             ? type!.fullLabel
             : resolvedLabel;
     final needsUnit = (unit == null || unit!.isEmpty) &&
-        !value.endsWith(type!.defaultUnit) &&
+        !displayValue.endsWith(type!.defaultUnit) &&
         value != '—';
     final spokenUnit = needsUnit ? ' ${type!.defaultUnit}' : '';
     return '$spokenTitle $displayValue$spokenUnit'.trim();

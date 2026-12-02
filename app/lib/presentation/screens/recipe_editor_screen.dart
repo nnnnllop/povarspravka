@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -21,6 +21,7 @@ import '../../core/theme/app_typography.dart';
 import '../providers/dish_provider.dart';
 import '../providers/search_provider.dart';
 import '../widgets/app_buttons.dart';
+import '../widgets/app_field.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/calc_error_banner.dart';
 import '../widgets/custom_numpad.dart';
@@ -31,6 +32,7 @@ import '../widgets/loss_clarity_hints.dart';
 import '../widgets/macro_summary_bar.dart';
 import '../widgets/persistence_error_banner.dart';
 import '../widgets/share_recipe_sheet.dart';
+import '../widgets/swipe_delete_tile.dart';
 import '../widgets/yield_density_warning.dart';
 import 'blank_preview_screen.dart';
 import 'search_product_modal.dart';
@@ -46,10 +48,11 @@ enum _ExitChoice { stay, discard, saveAndExit }
 
 class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
   final TextEditingController _titleCtrl = TextEditingController();
-  final TextEditingController _yieldCtrl = TextEditingController();
-  final FocusNode _yieldFocusNode = FocusNode();
   final ScrollController _scrollCtrl = ScrollController();
+  final GlobalKey _listAreaKey = GlobalKey();
+  final GlobalKey _ingredientsHeaderKey = GlobalKey();
   ScaffoldMessengerState? _messenger;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _ingredientUndo;
   String? _highlightedIngredientId;
   Timer? _highlightTimer;
 
@@ -59,7 +62,6 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final dish = ref.read(dishProvider);
     _syncControllers(dish);
     _scrollCtrl.addListener(_onScroll);
-    _yieldFocusNode.addListener(_onYieldFocusChange);
   }
 
   @override
@@ -68,33 +70,42 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     _messenger = ScaffoldMessenger.maybeOf(context);
   }
 
-  void _onYieldFocusChange() {
-    if (!_yieldFocusNode.hasFocus) {
-      _commitYieldText(_yieldCtrl.text);
-    } else if (mounted) {
-      setState(() {});
-    }
-  }
-
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
     final offset = _scrollCtrl.offset;
-    if (!_showCollapsedKcal && offset > 168) {
-      setState(() => _showCollapsedKcal = true);
-    } else if (_showCollapsedKcal && offset < 152) {
-      setState(() => _showCollapsedKcal = false);
+    final nextScrolled = offset > 4;
+    final nextCollapsed =
+        _showCollapsedKcal ? offset >= 152 : offset > 168;
+    var nextSticky = false;
+    final listBox =
+        _listAreaKey.currentContext?.findRenderObject() as RenderBox?;
+    final headerBox =
+        _ingredientsHeaderKey.currentContext?.findRenderObject() as RenderBox?;
+    if (listBox != null && listBox.attached) {
+      if (headerBox != null && headerBox.attached) {
+        final listTop = listBox.localToGlobal(Offset.zero).dy;
+        final headerTop = headerBox.localToGlobal(Offset.zero).dy;
+        nextSticky = headerTop <= listTop + 1;
+      } else {
+        nextSticky = offset > 168;
+      }
+    }
+    if (nextScrolled != _isScrolled ||
+        nextCollapsed != _showCollapsedKcal ||
+        nextSticky != _showStickyIngredientsHeader ||
+        _openSwipeIngredientId != null) {
+      setState(() {
+        _isScrolled = nextScrolled;
+        _showCollapsedKcal = nextCollapsed;
+        _showStickyIngredientsHeader = nextSticky;
+        _openSwipeIngredientId = null;
+      });
     }
   }
 
   void _syncControllers(Dish dish) {
     if (_titleCtrl.text != dish.title) {
       _titleCtrl.text = dish.title;
-    }
-    final expectedYield = dish.customYieldGrams != null
-        ? CalculationEngine.formatGrams(dish.customYieldGrams!)
-        : '';
-    if (_yieldCtrl.text != expectedYield) {
-      _yieldCtrl.text = expectedYield;
     }
   }
 
@@ -104,18 +115,17 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     _messenger?.clearSnackBars();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
-    _yieldFocusNode.removeListener(_onYieldFocusChange);
-    _yieldFocusNode.dispose();
     _titleCtrl.dispose();
-    _yieldCtrl.dispose();
     super.dispose();
   }
 
-  String? _yieldError;
   bool _yieldDetailsExpanded = false;
+  bool _isScrolled = false;
   bool _showCollapsedKcal = false;
+  bool _showStickyIngredientsHeader = false;
   bool _heroShowPer100g = false;
   bool _isReordering = false;
+  String? _openSwipeIngredientId;
 
   @override
   Widget build(BuildContext context) {
@@ -132,10 +142,11 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       if (previous?.id != next.id) {
         _syncControllers(next);
         setState(() {
-          _yieldError = null;
           _heroShowPer100g = false;
           _isReordering = false;
           _highlightedIngredientId = null;
+          _showStickyIngredientsHeader = false;
+          _openSwipeIngredientId = null;
         });
       } else {
         if (_isReordering && next.ingredients.length <= 1) {
@@ -167,13 +178,6 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         if (previous?.title != next.title && _titleCtrl.text != next.title) {
           _titleCtrl.text = next.title;
         }
-        if (previous?.customYieldGrams != next.customYieldGrams &&
-            CalculationEngine.parseInputDouble(_yieldCtrl.text) !=
-                next.customYieldGrams) {
-          _yieldCtrl.text = next.customYieldGrams == null
-              ? ''
-              : CalculationEngine.formatGrams(next.customYieldGrams!);
-        }
       }
     });
 
@@ -182,8 +186,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final shortScreen = AppLayout.isShort(media.height);
     final showHeroExpanded =
         calc != null && dish.ingredients.isNotEmpty && !shortScreen;
-    final showHeaderKcal =
-        calc != null && (_showCollapsedKcal || (shortScreen && dish.ingredients.isNotEmpty));
+    final showHeaderKcal = calc != null &&
+        (_showCollapsedKcal || (shortScreen && dish.ingredients.isNotEmpty));
 
     // Защита от тихой потери работы (аудит P0-3): системный «назад»,
     // жестовый back и кнопка в AppBar проходят через один и тот же вопрос.
@@ -223,52 +227,69 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          toolbarHeight: kToolbarHeight,
+          scrolledUnderElevation: 0,
+          surfaceTintColor: Colors.transparent,
+          shape: _isScrolled
+              ? Border(bottom: BorderSide(color: p.divider, width: 1))
+              : null,
           title: AnimatedSwitcher(
             duration: Motion.fast,
             child: showHeaderKcal
-                ? Row(
+                ? Builder(
                     key: const ValueKey('appbar-collapsed-kcal'),
-                    children: [
-                      Expanded(
+                    builder: (context) {
+                      final title = Text(
+                        dish.title.trim().isEmpty ? 'Блюдо' : dish.title.trim(),
+                        style: AppTypography.bodySm.copyWith(
+                          color: p.ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      final per100 = calc.hasYield && _heroShowPer100g;
+                      final rawNet = _safeGrams(() => dish.totalRawNetGrams);
+                      final weightSuffix = calc.hasYield
+                          ? '${UiFormat.grams(calc.yieldGrams)}\u00A0г'
+                          : (rawNet > 0
+                              ? '${UiFormat.grams(rawNet)}\u00A0г нетто'
+                              : 'всего');
+                      final kcal = Container(
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: Space.x2),
+                        decoration: BoxDecoration(
+                            color: p.slab, borderRadius: Radii.chipAll),
                         child: Text(
-                          dish.title.trim().isEmpty
-                              ? 'Блюдо'
-                              : dish.title.trim(),
-                          style: AppTypography.headline.copyWith(color: p.ink),
+                          per100
+                              ? '${CalculationEngine.formatKcal(calc.per100gKcal)}\u00A0ккал / 100 г · $weightSuffix'
+                              : '${CalculationEngine.formatKcal(calc.cookedKcal)}\u00A0ккал · $weightSuffix',
+                          key: const ValueKey('collapsed-kcal-value'),
+                          style: AppTypography.caption.copyWith(
+                              color: p.slabInk, fontWeight: FontWeight.w700),
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          softWrap: false,
                         ),
-                      ),
-                      const SizedBox(width: Space.x2),
-                      Flexible(
-                        child: Builder(
-                          builder: (_) {
-                            final per100 = calc.hasYield && _heroShowPer100g;
-                            return Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: Space.x3,
-                                vertical: Space.x1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.slab,
-                                borderRadius: Radii.chipAll,
-                              ),
-                              child: Text(
-                                per100
-                                    ? '${CalculationEngine.formatKcal(calc.per100gKcal)} ккал / 100 г'
-                                    : '${CalculationEngine.formatKcal(calc.cookedKcal)} ккал',
-                                style: AppTypography.caption.copyWith(
-                                  color: p.slabInk,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
+                      );
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
+                              !shortScreen) ...[
+                            title,
+                            const SizedBox(height: Space.x1),
+                          ],
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                                alignment: Alignment.centerLeft,
+                                fit: BoxFit.scaleDown,
+                                child: kcal),
+                          ),
+                        ],
+                      );
+                    },
                   )
                 : Align(
                     key: const ValueKey('appbar-idle-title'),
@@ -285,13 +306,22 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
           titleSpacing: 0,
           actions: actions,
         ),
-        bottomNavigationBar: _buildBottomDock(calc, dish),
+        bottomNavigationBar: dish.ingredients.isEmpty
+            ? null
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: p.divider)),
+                ),
+                position: DecorationPosition.foreground,
+                child: _buildBottomDock(calc, dish),
+              ),
         body: Column(
           children: [
             if (persistenceError != null)
               AppContentFrame(
                 child: PersistenceErrorBanner(
-                  margin: EdgeInsets.fromLTRB(gutter, Space.x2, gutter, Space.x1),
+                  margin:
+                      EdgeInsets.fromLTRB(gutter, Space.x2, gutter, Space.x1),
                   onRetry: () =>
                       ref.read(dishProvider.notifier).retryPersistence(),
                 ),
@@ -301,191 +331,257 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
             if (calcError != null)
               AppContentFrame(child: CalcErrorBanner(detail: calcError)),
             Expanded(
-              child: ReorderableListView.builder(
-                scrollController: _scrollCtrl,
-                buildDefaultDragHandles: false,
-                padding: EdgeInsets.fromLTRB(
-                    listHPad, Space.x1, listHPad, Space.x6),
-                proxyDecorator: (child, index, animation) {
-                  return AnimatedBuilder(
-                    animation: animation,
-                    builder: (context, child) {
-                      return Material(
-                        color: p.surface,
-                        elevation: 6,
-                        shadowColor: p.ink.withOpacity(0.18),
-                        borderRadius: Radii.cardAll,
+              key: _listAreaKey,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ReorderableListView.builder(
+                    scrollController: _scrollCtrl,
+                    buildDefaultDragHandles: false,
+                    padding: EdgeInsets.fromLTRB(
+                      listHPad,
+                      Space.x2,
+                      listHPad,
+                      (Space.x6 + Space.x4) +
+                          (_ingredientUndo == null
+                              ? 0
+                              : 112 *
+                                  MediaQuery.textScalerOf(context).scale(1)),
+                    ),
+                    proxyDecorator: (child, index, animation) {
+                      return AnimatedBuilder(
+                        animation: animation,
+                        builder: (context, child) {
+                          return Material(
+                            color: p.surface,
+                            elevation: 6,
+                            shadowColor: p.ink.withOpacity(0.18),
+                            borderRadius: Radii.cardAll,
+                            child: child,
+                          );
+                        },
                         child: child,
                       );
                     },
-                    child: child,
-                  );
-                },
-                header: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: _titleCtrl,
-                      textCapitalization: TextCapitalization.sentences,
-                      minLines: 1,
-                      maxLines: 2,
-                      style: AppTypography.title.copyWith(color: p.ink),
-                      onChanged: (value) =>
-                          ref.read(dishProvider.notifier).setTitle(value),
-                      decoration: InputDecoration(
-                        filled: false,
-                        isDense: true,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        hintText: 'Название блюда',
-                        hintStyle:
-                            AppTypography.title.copyWith(color: p.inkMuted),
-                        contentPadding:
-                            const EdgeInsets.symmetric(vertical: Space.x1),
-                      ),
-                    ),
-                    const SizedBox(height: Space.x2),
-                    if (dish.ingredients.isEmpty) ...[
-                      _buildEmptyState(context),
-                      const SizedBox(height: Space.x4),
-                    ],
-                    if (showHeroExpanded) ...[
-                      MacroSummaryBar(
-                        key: ValueKey(dish.id),
-                        result: calc,
-                        hero: true,
-                        ingredients: dish.ingredients,
-                        showPer100g: _heroShowPer100g,
-                        onModeChanged: (v) =>
-                            setState(() => _heroShowPer100g = v),
-                      ),
-                      const SizedBox(height: Space.x4),
-                    ],
-                    _buildParameters(dish, calc),
-                    if (dish.ingredients.isNotEmpty) ...[
-                      const SizedBox(height: Space.x4),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                    header: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          controller: _titleCtrl,
+                          key: const ValueKey('editor-title-field'),
+                          textCapitalization: TextCapitalization.sentences,
+                          // Название растёт по высоте и видно целиком даже
+                          // при крупном тексте; Enter/Done завершает ввод.
+                          keyboardType: TextInputType.text,
+                          textInputAction: TextInputAction.done,
+                          minLines: 1,
+                          maxLines: null,
+                          style: AppTypography.title.copyWith(color: p.ink),
+                          onChanged: (value) =>
+                              ref.read(dishProvider.notifier).setTitle(value),
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: p.surface,
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: Radii.fieldAll,
+                              borderSide: BorderSide(color: p.borderStatic),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: Radii.fieldAll,
+                              borderSide: BorderSide(color: p.borderStatic),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: Radii.fieldAll,
+                              borderSide:
+                                  BorderSide(color: p.accent, width: 1.5),
+                            ),
+                            hintText: 'Название блюда',
+                            hintStyle:
+                                AppTypography.title.copyWith(color: p.inkMuted),
+                            suffixIcon: Icon(
+                              Icons.edit_outlined,
+                              size: IconSizes.btn,
+                              color: p.inkMuted,
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: Space.x3,
+                              vertical: Space.x2,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: Space.x2),
+                        if (dish.ingredients.isEmpty) ...[
+                          _buildEmptyState(context),
+                          const SizedBox(height: Space.x4),
+                        ],
+                        if (showHeroExpanded) ...[
+                          MacroSummaryBar(
+                            key: ValueKey(dish.id),
+                            result: calc,
+                            hero: true,
+                            ingredients: dish.ingredients,
+                            showPer100g: _heroShowPer100g,
+                            onModeChanged: (v) =>
+                                setState(() => _heroShowPer100g = v),
+                          ),
+                          const SizedBox(height: Space.x4),
+                        ],
+                        _buildParameters(dish, calc),
+                        if (dish.ingredients.isNotEmpty) ...[
+                          const SizedBox(height: Space.x4),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: Text(
-                                  'Ингредиенты · ${dish.ingredients.length}',
-                                  style: AppTypography.headline
-                                      .copyWith(color: p.ink),
+                              Visibility(
+                                visible: !_showStickyIngredientsHeader,
+                                maintainSize: true,
+                                maintainAnimation: true,
+                                maintainState: true,
+                                child: _buildIngredientsHeaderRow(
+                                  p,
+                                  dish.ingredients.length,
+                                  rowKey: _ingredientsHeaderKey,
+                                  reorderButtonKey:
+                                      const ValueKey('toggle-reorder-btn'),
                                 ),
                               ),
-                              if (dish.ingredients.length > 1)
-                                TextButton.icon(
-                                  key: const ValueKey('toggle-reorder-btn'),
-                                  onPressed: () {
-                                    AppHaptics.toggle();
-                                    setState(
-                                        () => _isReordering = !_isReordering);
-                                  },
-                                  style: TextButton.styleFrom(
-                                    minimumSize: const Size(0, kMinTapTarget),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: Space.x2),
-                                  ),
-                                  icon: Icon(
-                                    _isReordering
-                                        ? Icons.check_rounded
-                                        : Icons.reorder_rounded,
-                                    size: IconSizes.btn,
-                                  ),
-                                  label: Text(
-                                    _isReordering ? 'Готово' : 'Порядок',
+                              if (!dish.process.isLegacy)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: Space.x1),
+                                  child: Text(
+                                    dish.process == HeatProcess.cold
+                                        ? 'КБЖУ в строках указано по нетто сырья'
+                                        : 'КБЖУ в строках указано до готовки (по нетто сырья)',
+                                    style: AppTypography.caption
+                                        .copyWith(color: p.inkMuted),
                                   ),
                                 ),
                             ],
                           ),
-                          if (!dish.process.isLegacy)
-                            Padding(
-                              padding: const EdgeInsets.only(top: Space.x1),
-                              child: Text(
-                                'КБЖУ в строках указано до готовки (по нетто сырья)',
-                                style: AppTypography.caption
-                                    .copyWith(color: p.inkMuted),
-                              ),
-                            ),
+                          const SizedBox(height: Space.x2),
                         ],
-                      ),
-                      const SizedBox(height: Space.x2),
-                    ],
-                  ],
-                ),
-                itemCount: dish.ingredients.length,
-                onReorder: (a, b) => ref
-                    .read(dishProvider.notifier)
-                    .reorderIngredients(a, b),
-                itemBuilder: (context, index) {
-                  final ing = dish.ingredients[index];
-                  String? inlineLossLabel;
-                  if (!dish.process.isLegacy) {
-                    final proc = ing.processIn(dish.process);
-                    final loss = LossTable.lossFor(ing.lossGroup, proc);
-                    final isCustomOrUnverified = ing.groupOverride != null ||
-                        ing.processOverride != null ||
-                        !loss.isVerified;
-                    if (isCustomOrUnverified) {
-                      inlineLossLabel = lossLabelFor(ing, dish.process);
-                    }
-                  }
-                  return Dismissible(
-                    key: ValueKey(ing.id),
-                    direction: DismissDirection.endToStart,
-                    background: Container(
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.all(Space.x6),
-                      decoration: BoxDecoration(
-                        color: p.dangerSoft,
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(index == 0 ? Radii.card : 0),
-                          bottom: Radius.circular(
-                            index == dish.ingredients.length - 1
-                                ? Radii.card
-                                : 0,
-                          ),
-                        ),
-                      ),
-                      child: Icon(Icons.delete_outline, color: p.danger),
+                      ],
                     ),
-                    onDismissed: (_) => _removeIngredient(ing, index),
-                    child: AnimatedContainer(
-                      duration: Motion.base,
-                      decoration: BoxDecoration(
-                        color: _highlightedIngredientId == ing.id
-                            ? p.accentSoft
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(index == 0 ? Radii.card : 0),
-                          bottom: Radius.circular(
-                            index == dish.ingredients.length - 1
-                                ? Radii.card
-                                : 0,
-                          ),
+                    itemCount: dish.ingredients.length,
+                    onReorder: (a, b) => ref
+                        .read(dishProvider.notifier)
+                        .reorderIngredients(a, b),
+                    itemBuilder: (context, index) {
+                      final ing = dish.ingredients[index];
+                      String? inlineLossLabel;
+                      if (!dish.process.isLegacy) {
+                        final proc = ing.processIn(dish.process);
+                        final loss = LossTable.lossFor(ing.lossGroup, proc);
+                        final isCustomOrUnverified =
+                            ing.groupOverride != null ||
+                                ing.processOverride != null ||
+                                !loss.isVerified;
+                        if (isCustomOrUnverified) {
+                          inlineLossLabel = lossLabelFor(ing, dish.process);
+                        }
+                      }
+                      final rowRadius = BorderRadius.vertical(
+                        top: Radius.circular(index == 0 ? Radii.card : 0),
+                        bottom: Radius.circular(
+                          index == dish.ingredients.length - 1 ? Radii.card : 0,
                         ),
-                      ),
-                      child: IngredientCard(
-                        index: index + 1,
-                        ingredient: ing,
-                        dragHandleIndex: _isReordering ? index : null,
-                        isFirst: index == 0,
-                        isLast: index == dish.ingredients.length - 1,
-                        lossLabel: inlineLossLabel,
-                        onLossTap: dish.process.isLegacy
-                            ? null
-                            : () => _editIngredientLoss(context, ing.id),
-                        onTap: () => _editIngredient(context, ing, index),
+                      );
+                      return SwipeDeleteTile(
+                        key: ValueKey(ing.id),
+                        itemId: ing.id,
+                        enabled: !_isReordering,
+                        isOpen: _openSwipeIngredientId == ing.id,
+                        borderRadius: rowRadius,
+                        margin: EdgeInsets.only(
+                          bottom: index == dish.ingredients.length - 1
+                              ? Space.x2
+                              : 0,
+                        ),
+                        onOpenChanged: (open) {
+                          setState(() {
+                            if (open) {
+                              _openSwipeIngredientId = ing.id;
+                            } else if (_openSwipeIngredientId == ing.id) {
+                              _openSwipeIngredientId = null;
+                            }
+                          });
+                        },
                         onDelete: () => _removeIngredient(ing, index),
+                        child: AnimatedContainer(
+                          duration: Motion.base,
+                          decoration: BoxDecoration(
+                            color: _highlightedIngredientId == ing.id
+                                ? p.accentSoft
+                                : Colors.transparent,
+                            borderRadius: rowRadius,
+                          ),
+                          child: IngredientCard(
+                            index: index + 1,
+                            ingredient: ing,
+                            dragHandleIndex: _isReordering ? index : null,
+                            isFirst: index == 0,
+                            isLast: index == dish.ingredients.length - 1,
+                            omitOuterMargin: true,
+                            lossLabel: inlineLossLabel,
+                            onLossTap: dish.process.isLegacy
+                                ? null
+                                : () => _editIngredientLoss(context, ing.id),
+                            onTap: () => _editIngredient(context, ing, index),
+                            onDelete: () => _removeIngredient(ing, index),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  if (_showStickyIngredientsHeader &&
+                      dish.ingredients.isNotEmpty)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: Container(
+                        key: const ValueKey('sticky-ingredients-header'),
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: p.canvas,
+                          border: Border(bottom: BorderSide(color: p.divider)),
+                        ),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: listHPad,
+                          vertical: Space.x1,
+                        ),
+                        child: _buildIngredientsHeaderRow(
+                          p,
+                          dish.ingredients.length,
+                          reorderButtonKey:
+                              const ValueKey('sticky-toggle-reorder-btn'),
+                        ),
                       ),
                     ),
-                  );
-                },
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: Space.x8,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              p.canvas.withOpacity(0),
+                              p.canvas.withOpacity(0.85),
+                              p.canvas,
+                            ],
+                            stops: const [0, 0.65, 1],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -494,13 +590,119 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     );
   }
 
+  Widget _buildIngredientsHeaderRow(
+    Palette p,
+    int count, {
+    Key? rowKey,
+    required Key reorderButtonKey,
+  }) {
+    final media = MediaQuery.sizeOf(context);
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final wrapHeader =
+        media.width <= 360 && textScale >= 1.5;
+    final reorderBg = _isReordering ? p.accent : p.sunken;
+    final reorderFg = _isReordering ? p.onAccent : p.ink;
+    final reorderBorder = _isReordering ? p.accent : p.borderStatic;
+
+    final titleWithBadge = Semantics(
+      label: 'Ингредиенты · $count',
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              'Ингредиенты',
+              style: AppTypography.headline.copyWith(color: p.ink),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: Space.x2),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.x2,
+              vertical: Space.x1 / 2,
+            ),
+            decoration: BoxDecoration(
+              color: p.sunken,
+              borderRadius: Radii.chipAll,
+            ),
+            child: Text(
+              '$count',
+              style: AppTypography.numSm.copyWith(color: p.inkSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final reorderBtn = AppPillTap(
+      pillKey: reorderButtonKey,
+      backgroundColor: reorderBg,
+      borderColor: reorderBorder,
+      pressOverlayColor: _isReordering
+          ? p.onAccent.withOpacity(0.16)
+          : p.ink.withOpacity(p.isDark ? 0.14 : 0.08),
+      onTap: () {
+        AppHaptics.toggle();
+        setState(() {
+          _isReordering = !_isReordering;
+          if (_isReordering) _openSwipeIngredientId = null;
+        });
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _isReordering ? Icons.check_rounded : Icons.swap_vert_rounded,
+            size: IconSizes.xs,
+            color: reorderFg,
+          ),
+          const SizedBox(width: Space.x1),
+          Text(
+            _isReordering ? 'Готово' : 'Порядок',
+            style: AppTypography.label.copyWith(color: reorderFg),
+          ),
+        ],
+      ),
+    );
+
+    if (wrapHeader) {
+      return Wrap(
+        key: rowKey,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: Space.x2,
+        runSpacing: Space.x1,
+        children: [
+          titleWithBadge,
+          if (count > 1) reorderBtn,
+        ],
+      );
+    }
+
+    return Row(
+      key: rowKey,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: titleWithBadge),
+        if (count > 1) ...[
+          const SizedBox(width: Space.x2),
+          reorderBtn,
+        ],
+      ],
+    );
+  }
+
   /// Плоский нижний док редактора: «Бланк» + «Добавить продукт».
   Widget _buildBottomDock(CalculationResult? calc, Dish dish) {
     final media = MediaQuery.sizeOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final stackActions =
-        AppLayout.shouldStackActions(media.width, textScale);
-    final shortLandscape = AppLayout.isShort(media.height) && media.width >= 560;
+    final stackActions = AppLayout.shouldStackActions(media.width, textScale) ||
+        (media.width <= 380 && textScale >= 1.25);
+    final shortLandscape =
+        AppLayout.isShort(media.height) && media.width >= 560;
     final compactDock = shortLandscape || (stackActions && media.height < 640);
 
     final compactPad = compactDock
@@ -510,24 +712,29 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
           )
         : null;
 
-    final blankBtn = OutlinedButton(
-      onPressed: _openBlank,
-      style: OutlinedButton.styleFrom(padding: compactPad),
-      child: const Row(
+    final showIcons = stackActions || (media.width > 390 && textScale <= 1.15);
+    Widget dockLabel(IconData icon, String label) {
+      final text = Text(label, textAlign: TextAlign.center);
+      if (!showIcons) return text;
+      return Row(
         mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.description_outlined, size: 20),
-          SizedBox(width: Space.x2),
-          Flexible(
-            child: Text(
-              'Бланк',
-              maxLines: 2,
-              textAlign: TextAlign.center,
-            ),
-          ),
+          Icon(icon, size: IconSizes.md),
+          const SizedBox(width: Space.x2),
+          Flexible(child: text),
         ],
+      );
+    }
+
+    final p = Palette.of(context);
+    final blankBtn = OutlinedButton(
+      onPressed: dish.ingredients.isEmpty ? null : _openBlank,
+      style: OutlinedButton.styleFrom(
+        backgroundColor: p.dockSecondarySurface,
+        padding: compactPad,
       ),
+      child: dockLabel(Icons.description_outlined, 'Бланк'),
     );
 
     final addBtn = FilledButton(
@@ -539,24 +746,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         );
       },
       style: FilledButton.styleFrom(padding: compactPad),
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.add_rounded, size: 20),
-          SizedBox(width: Space.x2),
-          Flexible(
-            child: Text(
-              'Добавить продукт',
-              maxLines: 2,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
-      ),
+      child: dockLabel(Icons.add_rounded, 'Добавить продукт'),
     );
-
-    final p = Palette.of(context);
     final buttonsWidget = stackActions
         ? Column(
             mainAxisSize: MainAxisSize.min,
@@ -596,7 +787,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'После готовки · — Б — Ж — У — ккал',
+                  '${dish.process == HeatProcess.cold ? 'Итого' : 'После готовки'} · — Б — Ж — У — ккал',
                   style: AppTypography.numSm.copyWith(color: p.inkSecondary),
                 ),
                 const SizedBox(height: Space.x2),
@@ -639,16 +830,50 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         dish.ingredients.isNotEmpty || dish.title.trim().isNotEmpty;
     final needsSave = (isDirty || !isSavedInLibrary) && hasContent;
 
+    final media = MediaQuery.sizeOf(context);
+    final compactSaveAction = AppLayout.isNarrow(media.width) &&
+        AppLayout.isLargeText(MediaQuery.textScalerOf(context).scale(1.0));
+
     return [
-      IconButton(
-        key: const ValueKey('save-recipe-btn'),
-        icon: Icon(
-          needsSave ? Icons.bookmark_add_outlined : Icons.bookmark_added_rounded,
-          color: needsSave ? p.accent : null,
+      if (!needsSave)
+        IconButton(
+          key: const ValueKey('save-recipe-btn'),
+          tooltip: hasContent ? 'Сохранено в «Мои блюда»' : 'Сохранено',
+          onPressed: hasContent ? _saveToLibrary : null,
+          icon: Container(
+            width: Space.x6,
+            height: Space.x6,
+            decoration: BoxDecoration(
+              color: hasContent ? p.accentSoft : p.sunken,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.check_rounded,
+              size: IconSizes.xs,
+              color: hasContent ? p.accent : p.inkMuted,
+            ),
+          ),
+        )
+      else if (compactSaveAction)
+        IconButton(
+          key: const ValueKey('save-recipe-btn'),
+          icon: Icon(Icons.save_outlined, color: p.accent),
+          tooltip: 'Сохранить',
+          onPressed: _saveToLibrary,
+        )
+      else
+        TextButton.icon(
+          key: const ValueKey('save-recipe-btn'),
+          onPressed: _saveToLibrary,
+          style: TextButton.styleFrom(
+            foregroundColor: p.accent,
+            minimumSize: const Size(0, kMinTapTarget),
+            padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+          ),
+          icon: const Icon(Icons.save_outlined, size: IconSizes.btn),
+          label: const Text('Сохранить'),
         ),
-        tooltip: 'Сохранить в мои блюда',
-        onPressed: hasContent ? _saveToLibrary : null,
-      ),
       PopupMenuButton<String>(
         tooltip: 'Другие действия',
         onSelected: (value) {
@@ -656,7 +881,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
             _showRetentionSettingsDialog(context, dish);
           } else if (value == 'reorder') {
             AppHaptics.toggle();
-            setState(() => _isReordering = !_isReordering);
+            setState(() {
+              _isReordering = !_isReordering;
+              if (_isReordering) _openSwipeIngredientId = null;
+            });
           } else if (value == 'scale') {
             _openScaleDialog(dish);
           } else if (value == 'semi') {
@@ -718,20 +946,30 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final dishId = ref.read(dishProvider).id;
     dishNotifier.removeIngredient(ingredient.id);
     final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text('Удалён: ${ingredient.product.name}'),
-        action: SnackBarAction(
-            label: 'Отменить',
-            onPressed: () {
-              dishNotifier.restoreIngredient(
-                ingredient,
-                index,
-                dishId: dishId,
-              );
-            }),
-      ));
+    messenger.hideCurrentSnackBar();
+    final undo = messenger.showSnackBar(SnackBar(
+      content: Text(
+        'Удалён: ${ingredient.product.name}',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      action: SnackBarAction(
+        label: 'Отменить',
+        onPressed: () => dishNotifier.restoreIngredient(
+          ingredient,
+          index,
+          dishId: dishId,
+        ),
+      ),
+    ));
+    // The SnackBar overlays the list above the dock. Give the last card room
+    // to scroll above it, including when there is only one ingredient left.
+    setState(() => _ingredientUndo = undo);
+    undo.closed.then((_) {
+      if (mounted && identical(_ingredientUndo, undo)) {
+        setState(() => _ingredientUndo = null);
+      }
+    });
   }
 
   /// Группа таблицы потерь и способ обработки одного ингредиента.
@@ -768,43 +1006,48 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                DropdownButtonFormField<LossGroup?>(
-                  key: const ValueKey('ingredient-group'),
-                  value: ing.groupOverride,
-                  isExpanded: true,
-                  decoration:
-                      const InputDecoration(labelText: 'Группа продукта'),
-                  items: [
-                    DropdownMenuItem<LossGroup?>(
-                        value: null,
-                        child: Text('Автоматически: ${auto.label}',
-                            softWrap: true)),
-                    for (final g in LossGroup.values)
+                AppField(
+                  label: 'Группа продукта',
+                  child: DropdownButtonFormField<LossGroup?>(
+                    key: const ValueKey('ingredient-group'),
+                    value: ing.groupOverride,
+                    isExpanded: true,
+                    decoration: const InputDecoration(isDense: true),
+                    items: [
                       DropdownMenuItem<LossGroup?>(
-                          value: g, child: Text(g.label, softWrap: true)),
-                  ],
-                  onChanged: (g) => notifier.setIngredientGroup(ing.id, g),
+                          value: null,
+                          child: Text('Автоматически: ${auto.label}',
+                              softWrap: true)),
+                      for (final g in LossGroup.values)
+                        DropdownMenuItem<LossGroup?>(
+                            value: g, child: Text(g.label, softWrap: true)),
+                    ],
+                    onChanged: (g) => notifier.setIngredientGroup(ing.id, g),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<HeatProcess?>(
-                  key: const ValueKey('ingredient-process'),
-                  value: ing.processOverride,
-                  isExpanded: true,
-                  decoration:
-                      const InputDecoration(labelText: 'Способ обработки'),
-                  items: [
-                    DropdownMenuItem<HeatProcess?>(
-                        value: null,
-                        child: Text(
-                            ing.product.isDishOnly
-                                ? 'Готовое блюдо: без обработки'
-                                : 'Как у блюда: ${dish.process.label}',
-                            softWrap: true)),
-                    for (final p in HeatProcess.ingredientChoices)
+                const SizedBox(height: Space.x3),
+                AppField(
+                  label: 'Способ обработки',
+                  child: DropdownButtonFormField<HeatProcess?>(
+                    key: const ValueKey('ingredient-process'),
+                    value: ing.processOverride,
+                    isExpanded: true,
+                    decoration: const InputDecoration(isDense: true),
+                    items: [
                       DropdownMenuItem<HeatProcess?>(
-                          value: p, child: Text(p.label, softWrap: true)),
-                  ],
-                  onChanged: (p) => notifier.setIngredientProcess(ing.id, p),
+                          value: null,
+                          child: Text(
+                              ing.product.isDishOnly
+                                  ? 'Готовое блюдо: без обработки'
+                                  : 'Как у блюда: ${dish.process.label}',
+                              softWrap: true)),
+                      for (final p in HeatProcess.ingredientChoices)
+                        DropdownMenuItem<HeatProcess?>(
+                            value: p,
+                            child: Text(p.titleLabel, softWrap: true)),
+                    ],
+                    onChanged: (p) => notifier.setIngredientProcess(ing.id, p),
+                  ),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -821,9 +1064,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                   ),
                 ),
                 if (LossClarityHints.forIngredient(
-                      group: ing.lossGroup,
-                      process: process,
-                    )
+                  group: ing.lossGroup,
+                  process: process,
+                )
                     case final String clarityHint) ...[
                   const SizedBox(height: Space.x2),
                   Container(
@@ -867,44 +1110,6 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         [r.cookedProtein, r.cookedFat, r.cookedCarbs], 2);
   }
 
-  /// Фиксация веса готового блюда (по «Готово» или потере фокуса).
-  ///
-  /// Новый расчёт (способ не legacy): пустое поле — «вес не указан», итог
-  /// показывается на всё блюдо; приложение вес не угадывает.
-  void _commitYieldText(String value) {
-    if (!mounted) return;
-    final dish = ref.read(dishProvider);
-    final notifier = ref.read(dishProvider.notifier);
-    if (!dish.process.isLegacy && value.trim().isEmpty) {
-      setState(() => _yieldError = null);
-      notifier.setCustomYield(null);
-      return;
-    }
-    final parsed = CalculationEngine.parseInputDouble(value);
-    if (parsed == null || !parsed.isFinite) {
-      setState(() => _yieldError = 'Введите число');
-      return;
-    }
-    if (parsed < CalculationValidation.minCustomYieldGrams) {
-      setState(() => _yieldError = 'Не меньше 1 г — сохранён прежний выход');
-      return;
-    }
-    if (parsed > CalculationValidation.maxCustomYieldGrams) {
-      setState(() => _yieldError =
-          'Не больше ${UiFormat.intSpaced(CalculationValidation.maxCustomYieldGrams.toInt())} г — сохранён прежний выход');
-      return;
-    }
-    final macroMass = _cookedMacroMass(dish);
-    if (parsed < macroMass) {
-      setState(() => _yieldError =
-          'Вес меньше суммарной массы БЖУ после готовки '
-          '(${CalculationEngine.formatMacro(macroMass)} г) — проверьте вес готового блюда');
-      return;
-    }
-    setState(() => _yieldError = null);
-    notifier.setCustomYield(parsed);
-  }
-
   static double _safeGrams(double Function() read) {
     try {
       final v = read();
@@ -931,50 +1136,49 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
     final stackYieldRow = AppLayout.shouldStackYieldRow(media.width, textScale);
     final catLabel = DishCategories.labelOf(dish.category);
-    final savedYieldStr = dish.customYieldGrams != null
-        ? CalculationEngine.formatGrams(dish.customYieldGrams!)
-        : '';
-    final hasPendingYieldEdit = _yieldFocusNode.hasFocus &&
-        _yieldCtrl.text.trim() != savedYieldStr &&
-        _yieldError == null;
+    final yieldDisplayText = dish.customYieldGrams != null
+        ? '${UiFormat.grams(dish.customYieldGrams!)}\u00A0г'
+        : '—\u00A0г';
 
+    // Единый ввод «Выход блюда» (V27-1, S11-4, S15-4): тап по любой области
+    // поля открывает кастомный нумпад, предзаполненный текущим значением.
     final yieldInput = Semantics(
+      button: true,
       label: 'Вес готового блюда, граммы',
-      child: TextField(
-        key: const ValueKey('actual-yield'),
-        controller: _yieldCtrl,
-        focusNode: _yieldFocusNode,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        textInputAction: TextInputAction.done,
-        textAlign: stackYieldRow ? TextAlign.start : TextAlign.end,
-        style: AppTypography.num.copyWith(color: p.ink),
-        decoration: InputDecoration(
-          isDense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: Space.x3,
-            vertical: Space.x2,
-          ),
-          hintText: '—',
-          suffixText: ' г',
-          suffixIcon: IconButton(
-            key: const ValueKey('yield-numpad-btn'),
-            tooltip: 'Ввести на цифровой клавиатуре',
-            icon: Icon(
-              Icons.dialpad_rounded,
-              size: IconSizes.md,
-              color: p.inkSecondary,
+      value: yieldDisplayText,
+      child: Material(
+        color: p.sunken,
+        borderRadius: Radii.fieldAll,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: const ValueKey('actual-yield'),
+          onTap: () => _openYieldNumpad(dish),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: kMinTapTarget),
+            padding: const EdgeInsets.symmetric(
+              horizontal: Space.x3,
+              vertical: Space.x2,
             ),
-            onPressed: () => _openYieldNumpad(dish),
+            decoration: BoxDecoration(
+              borderRadius: Radii.fieldAll,
+              border: Border.all(color: p.borderStatic),
+            ),
+            alignment: stackYieldRow
+                ? Alignment.centerLeft
+                : (dish.customYieldGrams != null
+                    ? Alignment.centerRight
+                    : Alignment.center),
+            child: Text(
+              yieldDisplayText,
+              style: AppTypography.num.copyWith(
+                color: dish.customYieldGrams != null ? p.ink : p.inkMuted,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
         ),
-        onChanged: (_) {
-          if (_yieldError != null) {
-            setState(() => _yieldError = null);
-          } else if (_yieldFocusNode.hasFocus) {
-            setState(() {});
-          }
-        },
-        onSubmitted: _commitYieldText,
       ),
     );
 
@@ -1057,10 +1261,6 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
               ref
                   .read(dishProvider.notifier)
                   .setCustomYield(enabled ? effYield : null);
-              _yieldCtrl.text = enabled
-                  ? CalculationEngine.formatGrams(effYield)
-                  : '';
-              setState(() => _yieldError = null);
             },
           ),
         ],
@@ -1072,7 +1272,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        legacy ? 'Фактический выход' : 'Вес готового блюда',
+                        'Выход блюда',
                         style: AppTypography.bodySm.copyWith(
                           color: p.ink,
                           fontWeight: FontWeight.w600,
@@ -1090,9 +1290,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              legacy
-                                  ? 'Фактический выход'
-                                  : 'Вес готового блюда',
+                              'Выход блюда',
                               style: AppTypography.bodySm.copyWith(
                                 color: p.ink,
                                 fontWeight: FontWeight.w600,
@@ -1100,7 +1298,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                             ),
                             if (!legacy && rawNet > 0)
                               Text(
-                                'Сырьё нетто ${CalculationEngine.formatGrams(rawNet)} г',
+                                'Сырьё нетто ${UiFormat.grams(rawNet)} г',
                                 style: AppTypography.caption
                                     .copyWith(color: p.inkMuted),
                               )
@@ -1114,36 +1312,13 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                         ),
                       ),
                       const SizedBox(width: Space.x2),
-                      SizedBox(width: 148, child: yieldInput),
+                      ConstrainedBox(
+                        constraints:
+                            const BoxConstraints(minWidth: 96, maxWidth: 124),
+                        child: yieldInput,
+                      ),
                     ],
                   ),
-          ),
-          AnimatedSize(
-            duration: Motion.fast,
-            curve: Motion.ease,
-            child: _yieldError != null
-                ? Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding:
-                          const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
-                      child: Text(
-                        _yieldError!,
-                        style: AppTypography.caption.copyWith(color: p.danger),
-                      ),
-                    ),
-                  )
-                : hasPendingYieldEdit
-                    ? Padding(
-                        padding: const EdgeInsets.only(
-                            top: Space.x1, bottom: Space.x1),
-                        child: Text(
-                          'Нажмите «Готово», чтобы применить',
-                          style: AppTypography.caption
-                              .copyWith(color: p.inkMuted),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
           ),
         ],
         AnimatedSize(
@@ -1189,8 +1364,8 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
                           _yieldDetailsExpanded
                               ? Icons.expand_less_rounded
                               : Icons.expand_more_rounded,
-                          size: 18,
-                          color: p.inkMuted,
+                          size: IconSizes.md,
+                          color: p.accent,
                         ),
                       ],
                     ),
@@ -1247,9 +1422,22 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
           ),
           const SizedBox(height: Space.x1),
           Text(
-            'Нажмите «Добавить продукт», чтобы выбрать ингредиенты.',
+            'Добавьте первый продукт, чтобы начать расчёт КБЖУ.',
             textAlign: TextAlign.center,
             style: AppTypography.bodySm.copyWith(color: p.inkSecondary),
+          ),
+          const SizedBox(height: Space.x4),
+          FilledButton.icon(
+            key: const ValueKey('empty-state-add-product-btn'),
+            onPressed: () async {
+              AppHaptics.commit();
+              await SearchProductModal.show(
+                context,
+                mode: SearchMode.pickForRecipe,
+              );
+            },
+            icon: const Icon(Icons.add_rounded, size: IconSizes.md),
+            label: const Text('Добавить продукт'),
           ),
         ],
       ),
@@ -1267,14 +1455,11 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      showDragHandle:
-          !AppLayout.isShort(MediaQuery.sizeOf(context).height),
+      showDragHandle: !AppLayout.isShort(MediaQuery.sizeOf(context).height),
       backgroundColor: Palette.of(context).surface,
       shape: const RoundedRectangleBorder(borderRadius: Radii.sheetTop),
       builder: (_) => SimpleGramsNumpadSheet(
-        title: dish.process.isLegacy
-            ? 'Фактический выход'
-            : 'Вес готового блюда',
+        title: 'Выход блюда',
         subtitle: macroMass > 0
             ? 'Минимум ${CalculationEngine.formatMacro(macroMass)} г (сумма БЖУ после готовки)'
             : 'Для расчёта на 100 г и на порцию',
@@ -1284,14 +1469,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
         onClearValue: dish.process.isLegacy
             ? null
             : () {
-                _yieldCtrl.clear();
                 ref.read(dishProvider.notifier).setCustomYield(null);
-                setState(() => _yieldError = null);
               },
         onConfirm: (grams) {
-          final formatted = CalculationEngine.formatGrams(grams);
-          _yieldCtrl.text = formatted;
-          setState(() => _yieldError = null);
           ref.read(dishProvider.notifier).setCustomYield(grams);
         },
       ),
@@ -1373,7 +1553,9 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
     final ok = dishNotifier.replaceIngredientProduct(ing.id, replacement);
     if (!ok) return;
     recordRecentProduct(ref, replacement);
-    final nextIng = ref.read(dishProvider).ingredients
+    final nextIng = ref
+        .read(dishProvider)
+        .ingredients
         .where((i) => i.id == ing.id)
         .cast<Ingredient?>()
         .firstOrNull;
@@ -1401,48 +1583,66 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       );
   }
 
-  /// Подтверждение выхода с несохранёнными правками (аудит P0-3).
+  /// Подтверждение выхода с несохранёнными правками (аудит P0-3, V25-1).
   Future<bool> _confirmDiscardChanges() async {
     final p = Palette.of(context);
     final choice = await showDialog<_ExitChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Не сохранять изменения?'),
+        title: const Text('Сохранить изменения перед выходом?'),
         content: const Text(
-          'В блюде есть несохранённые правки. Если выйти сейчас, они пропадут.',
+          'В блюде есть несохранённые правки. Если выйти без сохранения, они пропадут.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, _ExitChoice.stay),
-            child: const Text('Остаться'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, _ExitChoice.discard),
-            style: TextButton.styleFrom(foregroundColor: p.danger),
-            child: const Text('Выйти без сохранения'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              try {
-                await ref.read(dishProvider.notifier).saveCurrentToLibrary();
-                if (ctx.mounted) Navigator.pop(ctx, _ExitChoice.saveAndExit);
-              } catch (e) {
-                if (ctx.mounted) Navigator.pop(ctx, _ExitChoice.stay);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        friendlyErrorMessage(
-                          e,
-                          prefix: 'Не удалось сохранить блюдо',
-                        ),
-                      ),
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('Сохранить и выйти'),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await ref
+                          .read(dishProvider.notifier)
+                          .saveCurrentToLibrary();
+                      if (ctx.mounted) {
+                        Navigator.pop(ctx, _ExitChoice.saveAndExit);
+                      }
+                    } catch (e) {
+                      if (ctx.mounted) Navigator.pop(ctx, _ExitChoice.stay);
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              friendlyErrorMessage(
+                                e,
+                                prefix: 'Не удалось сохранить блюдо',
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('Сохранить и выйти'),
+                ),
+                const SizedBox(height: Space.x2),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, _ExitChoice.discard),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.danger,
+                    side: BorderSide(color: p.danger),
+                  ),
+                  child: const Text('Выйти без сохранения'),
+                ),
+                const SizedBox(height: Space.x1),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, _ExitChoice.stay),
+                  child: const Text('Остаться'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1489,11 +1689,17 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       );
       return;
     }
+    final rawNet = _safeGrams(() => dish.totalRawNetGrams);
+    final String? anomalousYieldWarning = rawNet > 0 &&
+            (calc.yieldGrams > rawNet * 3.0 || calc.yieldGrams < rawNet / 3.0)
+        ? 'Выход (${UiFormat.grams(calc.yieldGrams)} г) отличается от массы '
+            'сырья нетто (${UiFormat.grams(rawNet)} г) более чем в 3 раза. '
+            'Проверьте вес готового блюда — иначе КБЖУ на 100 г будет искажено.'
+        : null;
     final created = await CustomProductFormSheet.show(
       context,
-      initialName: dish.title.trim().isNotEmpty
-          ? dish.title.trim()
-          : 'Полуфабрикат',
+      initialName:
+          dish.title.trim().isNotEmpty ? dish.title.trim() : 'Полуфабрикат',
       initialProtein: calc.per100gProtein,
       initialFat: calc.per100gFat,
       initialCarbs: calc.per100gCarbs,
@@ -1503,6 +1709,7 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       sheetTitle: 'Сохранить как полуфабрикат',
       sheetSubtitle:
           'Пищевая ценность на 100 г готового блюда сохранится в «Свои продукты».',
+      warningText: anomalousYieldWarning,
     );
     if (!mounted || created == null) return;
     recordRecentProduct(ref, created);
@@ -1545,10 +1752,10 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
       return;
     }
     AppHaptics.commit();
-    final factorLabel = (res.factor * 100 - (res.factor * 100).round()).abs() <
-            0.5
-        ? CalculationEngine.formatMacro(res.factor)
-        : CalculationEngine.formatGrams(res.factor);
+    final factorLabel =
+        (res.factor * 100 - (res.factor * 100).round()).abs() < 0.5
+            ? CalculationEngine.formatMacro(res.factor)
+            : CalculationEngine.formatGrams(res.factor);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
@@ -1580,34 +1787,47 @@ class _RecipeEditorScreenState extends ConsumerState<RecipeEditorScreen> {
           'Название, способ обработки и вес останутся. Действие можно отменить.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          TextButton(
-            onPressed: () {
-              final previous = dishNotifier.clearIngredients();
-              _yieldCtrl.clear();
-              Navigator.pop(ctx);
-              messenger
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: const Text('Ингредиенты убраны'),
-                    action: SnackBarAction(
-                      label: 'Отменить',
-                      onPressed: () {
-                        dishNotifier.restoreIngredientsSnapshot(
-                          dishId: previous.id,
-                          ingredients: previous.ingredients,
-                          customYieldGrams: previous.customYieldGrams,
-                        );
-                      },
-                    ),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OutlinedButton(
+                  onPressed: () {
+                    final previous = dishNotifier.clearIngredients();
+                    Navigator.pop(ctx);
+                    messenger
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        SnackBar(
+                          content: const Text('Ингредиенты убраны'),
+                          action: SnackBarAction(
+                            label: 'Отменить',
+                            onPressed: () {
+                              dishNotifier.restoreIngredientsSnapshot(
+                                dishId: previous.id,
+                                ingredients: previous.ingredients,
+                                customYieldGrams: previous.customYieldGrams,
+                              );
+                            },
+                          ),
+                        ),
+                      );
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: p.danger,
+                    side: BorderSide(color: p.danger),
                   ),
-                );
-            },
-            child: Text('Убрать', style: TextStyle(color: p.danger)),
+                  child: const Text('Убрать'),
+                ),
+                const SizedBox(height: Space.x1),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Отмена'),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1709,11 +1929,11 @@ class _RecipeSettingsDialogState extends ConsumerState<_RecipeSettingsDialog> {
       carbs: cVal,
     );
     if (mass > probedDish.effectiveYieldGrams) {
-      setState(() => _retentionError =
-          'При этих коэффициентах масса БЖУ после готовки '
-          '${CalculationEngine.formatMacro(mass)} г превышает выход '
-          '${CalculationEngine.formatGrams(probedDish.effectiveYieldGrams)} г. '
-          'Увеличьте выход или уменьшите сохранность.');
+      setState(() =>
+          _retentionError = 'При этих коэффициентах масса БЖУ после готовки '
+              '${CalculationEngine.formatMacro(mass)} г превышает выход '
+              '${CalculationEngine.formatGrams(probedDish.effectiveYieldGrams)} г. '
+              'Увеличьте выход или уменьшите сохранность.');
       return;
     }
 
@@ -1753,12 +1973,13 @@ class _RecipeSettingsDialogState extends ConsumerState<_RecipeSettingsDialog> {
       child: const Text('Применить', textAlign: TextAlign.center),
     );
 
+    final dropdownMaxHeight = math.min(420.0, size.height * 0.65);
     return AppSheetScaffold(
       title: 'Параметры блюда и бланка',
       showHandle: true,
       showClose: true,
-      bodyPadding: const EdgeInsets.fromLTRB(
-          Space.x4, Space.x3, Space.x4, Space.x4),
+      bodyPadding:
+          const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
       footer: stackFooter
           ? Column(
               mainAxisSize: MainAxisSize.min,
@@ -1781,50 +2002,51 @@ class _RecipeSettingsDialogState extends ConsumerState<_RecipeSettingsDialog> {
             ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Способ тепловой обработки',
-            style: AppTypography.label.copyWith(color: p.ink),
-          ),
-          const SizedBox(height: Space.x2),
-          DropdownButtonFormField<HeatProcess>(
-            key: const ValueKey('heat-process'),
-            isDense: denseDialog,
-            itemHeight: null,
-            value: _process,
-            isExpanded: true,
-            decoration: InputDecoration(isDense: denseDialog),
-            items: HeatProcess.values
-                .map(
-                  (proc) => DropdownMenuItem(
-                    value: proc,
-                    child: Text(proc.label, softWrap: true),
-                  ),
-                )
-                .toList(),
-            onChanged: (proc) {
-              if (proc == null) return;
-              setState(() {
-                _process = proc;
-                _retentionError = null;
-                if (proc.isLegacy) {
-                  if (widget.initialDish.process.isLegacy) {
-                    _fillRetention(
-                      widget.initialDish.retentionProtein,
-                      widget.initialDish.retentionFat,
-                      widget.initialDish.retentionCarbs,
-                    );
-                  } else {
-                    _fillRetention(
-                      kLegacyRetentionProtein,
-                      kLegacyRetentionFat,
-                      kLegacyRetentionCarbs,
-                    );
+          AppField(
+            label: 'Способ тепловой обработки',
+            child: DropdownButtonFormField<HeatProcess>(
+              key: const ValueKey('heat-process'),
+              isDense: denseDialog,
+              itemHeight: null,
+              menuMaxHeight: dropdownMaxHeight,
+              dropdownColor: p.surface,
+              borderRadius: Radii.fieldAll,
+              value: _process,
+              isExpanded: true,
+              decoration: InputDecoration(isDense: denseDialog),
+              items: HeatProcess.values
+                  .map(
+                    (proc) => DropdownMenuItem(
+                      value: proc,
+                      child: Text(proc.titleLabel, softWrap: true),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (proc) {
+                if (proc == null) return;
+                setState(() {
+                  _process = proc;
+                  _retentionError = null;
+                  if (proc.isLegacy) {
+                    if (widget.initialDish.process.isLegacy) {
+                      _fillRetention(
+                        widget.initialDish.retentionProtein,
+                        widget.initialDish.retentionFat,
+                        widget.initialDish.retentionCarbs,
+                      );
+                    } else {
+                      _fillRetention(
+                        kLegacyRetentionProtein,
+                        kLegacyRetentionFat,
+                        kLegacyRetentionCarbs,
+                      );
+                    }
                   }
-                }
-              });
-            },
+                });
+              },
+            ),
           ),
           const SizedBox(height: Space.x1),
           Text(
@@ -1833,211 +2055,236 @@ class _RecipeSettingsDialogState extends ConsumerState<_RecipeSettingsDialog> {
                     'блюдо (по умолчанию 94/88/91\u202F%), выход = сумма '
                     'нетто, если вес готового блюда не указан.'
                 : 'Потери белков, жиров и углеводов — по таблице '
-                    'потерь для группы каждого продукта (МР '
-                    '2.3.0419-26). Вес готового блюда вводите сами.',
+                    'потерь для группы каждого продукта (МР\u00A02.3.0419-26). Вес готового блюда вводите сами.',
             key: const ValueKey('process-hint'),
             style: AppTypography.caption.copyWith(color: p.inkSecondary),
           ),
           const SizedBox(height: Space.x4),
+          AppField(
+            label: 'Категория блюда',
+            child: DropdownButtonFormField<String?>(
+              key: const ValueKey('dish-category-field'),
+              isDense: denseDialog,
+              itemHeight: null,
+              menuMaxHeight: dropdownMaxHeight,
+              dropdownColor: p.surface,
+              borderRadius: Radii.fieldAll,
+              value: _category,
+              isExpanded: true,
+              decoration: InputDecoration(isDense: denseDialog),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Без категории', softWrap: true),
+                ),
+                for (final item in DishCategories.all)
+                  DropdownMenuItem<String?>(
+                    value: item.id,
+                    child: Text(item.label, softWrap: true),
+                  ),
+              ],
+              onChanged: (cat) => setState(() => _category = cat),
+            ),
+          ),
+          if (processNote != null) ...[
+            const SizedBox(height: Space.x2),
+            Container(
+              key: const ValueKey('process-clarity-hint'),
+              padding: const EdgeInsets.all(Space.x2),
+              decoration: BoxDecoration(
+                color: p.accentSoft,
+                borderRadius: Radii.fieldAll,
+              ),
+              child: Text(
+                processNote,
+                style: AppTypography.caption.copyWith(color: p.ink),
+              ),
+            ),
+          ],
+          if (legacy) ...[
+            const SizedBox(height: Space.x4),
+            Text(
+              'Коэффициенты сохранности нутриентов при готовке (%)',
+              style: AppTypography.label.copyWith(color: p.ink),
+            ),
+            const SizedBox(height: Space.x1),
+            Text(
+              'Одна тройка на всё блюдо — так считались рецептуры '
+              'до 03.11.2026. 94/88/91\u202F% — средние потери 6/12/9\u202F% '
+              '(МР\u00A02.3.0419-26, прил. 5).',
+              style: AppTypography.caption.copyWith(color: p.inkSecondary),
+            ),
+            const SizedBox(height: Space.x2),
+            Wrap(
+              spacing: Space.x2,
+              runSpacing: Space.x2,
+              children: [
+                ActionChip(
+                  label: const Text('Старый расчёт (94/88/91%)'),
+                  onPressed: () => setState(
+                    () => _fillRetention(
+                      kLegacyRetentionProtein,
+                      kLegacyRetentionFat,
+                      kLegacyRetentionCarbs,
+                    ),
+                  ),
+                ),
+                ActionChip(
+                  label: const Text('Без потерь (100%)'),
+                  onPressed: () => setState(() => _fillRetention(1, 1, 1)),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.x3),
+            if (stackRetentionFields) ...[
+              AppField(
+                label: 'Белки',
+                child: TextField(
+                  key: const ValueKey('retention-protein-field'),
+                  controller: _pCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    suffixText: '%',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: Space.x2),
+              AppField(
+                label: 'Жиры',
+                child: TextField(
+                  controller: _fCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    suffixText: '%',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: Space.x2),
+              AppField(
+                label: 'Углеводы',
+                child: TextField(
+                  controller: _cCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    suffixText: '%',
+                    isDense: true,
+                  ),
+                ),
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: AppField(
+                      label: 'Белки',
+                      child: TextField(
+                        key: const ValueKey('retention-protein-field'),
+                        controller: _pCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          suffixText: '%',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Space.x2),
+                  Expanded(
+                    child: AppField(
+                      label: 'Жиры',
+                      child: TextField(
+                        controller: _fCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          suffixText: '%',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Space.x2),
+                  Expanded(
+                    child: AppField(
+                      label: 'Углеводы',
+                      child: TextField(
+                        controller: _cCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          suffixText: '%',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            if (_retentionError != null) ...[
+              const SizedBox(height: Space.x2),
+              Text(
+                _retentionError!,
+                style: AppTypography.caption.copyWith(color: p.danger),
+              ),
+            ],
+          ],
+          Divider(color: p.divider, height: Space.x6),
           Text(
-            'Категория блюда',
-            style: AppTypography.label.copyWith(color: p.ink),
+            'Настройки бланка',
+            style: AppTypography.headline.copyWith(color: p.ink),
+          ),
+          const SizedBox(height: Space.x3),
+          AppField(
+            label: 'Режим бланка',
+            child: DropdownButtonFormField<BlankMode>(
+              isDense: denseDialog,
+              itemHeight: null,
+              menuMaxHeight: dropdownMaxHeight,
+              dropdownColor: p.surface,
+              borderRadius: Radii.fieldAll,
+              value: _blankMode,
+              isExpanded: true,
+              decoration: InputDecoration(isDense: denseDialog),
+              items: BlankMode.values
+                  .map(
+                    (mode) => DropdownMenuItem(
+                      value: mode,
+                      child: Text(mode.shortName, softWrap: true),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (mode) {
+                if (mode != null) {
+                  setState(() => _blankMode = mode);
+                }
+              },
+            ),
           ),
           const SizedBox(height: Space.x2),
-          DropdownButtonFormField<String?>(
-            key: const ValueKey('dish-category-field'),
-            isDense: denseDialog,
-            itemHeight: null,
-            value: _category,
-            isExpanded: true,
-            decoration: InputDecoration(isDense: denseDialog),
-            items: [
-              const DropdownMenuItem<String?>(
-                value: null,
-                child: Text('Без категории', softWrap: true),
-              ),
-              for (final item in DishCategories.all)
-                DropdownMenuItem<String?>(
-                  value: item.id,
-                  child: Text(item.label, softWrap: true),
-                ),
-            ],
-            onChanged: (cat) => setState(() => _category = cat),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            materialTapTargetSize: MaterialTapTargetSize.padded,
+            title: Text(
+              'Название в шапке бланка',
+              style: AppTypography.bodySm.copyWith(color: p.ink),
+            ),
+            value: _showTitleInExport,
+            onChanged: (val) => setState(() => _showTitleInExport = val),
           ),
-                      if (processNote != null) ...[
-                        const SizedBox(height: Space.x2),
-                        Container(
-                          key: const ValueKey('process-clarity-hint'),
-                          padding: const EdgeInsets.all(Space.x2),
-                          decoration: BoxDecoration(
-                            color: p.accentSoft,
-                            borderRadius: Radii.fieldAll,
-                          ),
-                          child: Text(
-                            processNote,
-                            style: AppTypography.caption.copyWith(color: p.ink),
-                          ),
-                        ),
-                      ],
-                      if (legacy) ...[
-                        const SizedBox(height: Space.x4),
-                        Text(
-                          'Коэффициенты сохранности нутриентов при готовке (%)',
-                          style: AppTypography.label.copyWith(color: p.ink),
-                        ),
-                        const SizedBox(height: Space.x1),
-                        Text(
-                          'Одна тройка на всё блюдо — так считались рецептуры '
-                          'до 03.11.2026. 94/88/91\u202F% — средние потери 6/12/9\u202F% '
-                          '(МР 2.3.0419-26, прил. 5).',
-                          style: AppTypography.caption
-                              .copyWith(color: p.inkSecondary),
-                        ),
-                        const SizedBox(height: Space.x2),
-                        Wrap(
-                          spacing: Space.x2,
-                          runSpacing: Space.x2,
-                          children: [
-                            ActionChip(
-                              label: const Text('Старый расчёт (94/88/91%)'),
-                              onPressed: () => setState(
-                                () => _fillRetention(
-                                  kLegacyRetentionProtein,
-                                  kLegacyRetentionFat,
-                                  kLegacyRetentionCarbs,
-                                ),
-                              ),
-                            ),
-                            ActionChip(
-                              label: const Text('Без потерь (100%)'),
-                              onPressed: () =>
-                                  setState(() => _fillRetention(1, 1, 1)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: Space.x3),
-                        if (stackRetentionFields) ...[
-                          TextField(
-                            controller: _pCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Белки %',
-                              isDense: true,
-                            ),
-                          ),
-                          const SizedBox(height: Space.x2),
-                          TextField(
-                            controller: _fCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Жиры %',
-                              isDense: true,
-                            ),
-                          ),
-                          const SizedBox(height: Space.x2),
-                          TextField(
-                            controller: _cCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Углев. %',
-                              isDense: true,
-                            ),
-                          ),
-                        ] else
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _pCtrl,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Белки %',
-                                    isDense: true,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: Space.x2),
-                              Expanded(
-                                child: TextField(
-                                  controller: _fCtrl,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Жиры %',
-                                    isDense: true,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: Space.x2),
-                              Expanded(
-                                child: TextField(
-                                  controller: _cCtrl,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Углев. %',
-                                    isDense: true,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        if (_retentionError != null) ...[
-                          const SizedBox(height: Space.x2),
-                          Text(
-                            _retentionError!,
-                            style:
-                                AppTypography.caption.copyWith(color: p.danger),
-                          ),
-                        ],
-                      ],
-                      const SizedBox(height: Space.x4),
-                      DropdownButtonFormField<BlankMode>(
-                        isDense: denseDialog,
-                        itemHeight: null,
-                        value: _blankMode,
-                        isExpanded: true,
-                        decoration:
-                            const InputDecoration(labelText: 'Режим бланка'),
-                        items: BlankMode.values
-                            .map(
-                              (mode) => DropdownMenuItem(
-                                value: mode,
-                                child: Text(mode.shortName, softWrap: true),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (mode) {
-                          if (mode != null) {
-                            setState(() => _blankMode = mode);
-                          }
-                        },
-                      ),
-                      const SizedBox(height: Space.x2),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        title: Text(
-                          'Печатать название в заголовке бланка',
-                          style: AppTypography.bodySm.copyWith(color: p.ink),
-                        ),
-                        value: _showTitleInExport,
-                        onChanged: (val) =>
-                            setState(() => _showTitleInExport = val),
-                      ),
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        materialTapTargetSize: MaterialTapTargetSize.padded,
-                        title: Text(
-                          'Строка «В 100 г блюда» в бланке',
-                          style: AppTypography.bodySm.copyWith(color: p.ink),
-                        ),
-                        subtitle: Text(
-                          'По умолчанию скрыта для 1:1 совпадения с типовым бланком',
-                          style: AppTypography.caption
-                              .copyWith(color: p.inkSecondary),
-                        ),
-                        value: _showPer100g,
-                        onChanged: (val) => setState(() => _showPer100g = val),
-                      ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            materialTapTargetSize: MaterialTapTargetSize.padded,
+            title: Text(
+              'Строка КБЖУ на 100 г в бланке',
+              style: AppTypography.bodySm.copyWith(color: p.ink),
+            ),
+            subtitle: Text(
+              'По умолчанию скрыта для 1:1 совпадения с типовым бланком',
+              style: AppTypography.caption.copyWith(color: p.inkSecondary),
+            ),
+            value: _showPer100g,
+            onChanged: (val) => setState(() => _showPer100g = val),
+          ),
         ],
       ),
     );
@@ -2071,7 +2318,8 @@ class _ScaleRecipeSheetState extends State<_ScaleRecipeSheet> {
     super.initState();
     _ctrl = TextEditingController(text: '2');
     _targetYieldBasis = widget.dish.customYieldGrams != null &&
-        widget.dish.customYieldGrams! >= CalculationValidation.minCustomYieldGrams;
+        widget.dish.customYieldGrams! >=
+            CalculationValidation.minCustomYieldGrams;
     _targetCtrl = TextEditingController(text: '1000');
   }
 
@@ -2173,11 +2421,11 @@ class _ScaleRecipeSheetState extends State<_ScaleRecipeSheet> {
 
     return AppSheetScaffold(
       title: 'Масштабировать веса',
-      subtitle: 'Пропорционально изменит вес всех ингредиентов.',
+      subtitle: 'Вес сырья меняется пропорционально.',
       showHandle: true,
       showClose: true,
-      bodyPadding: const EdgeInsets.fromLTRB(
-          Space.x4, Space.x3, Space.x4, Space.x4),
+      bodyPadding:
+          const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
       footer: stackFooter
           ? Column(
               mainAxisSize: MainAxisSize.min,
@@ -2250,165 +2498,166 @@ class _ScaleRecipeSheetState extends State<_ScaleRecipeSheet> {
               ],
             ),
             const SizedBox(height: Space.x3),
-            TextField(
-              key: const ValueKey('scale-factor-field'),
-              controller: _ctrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              style: AppTypography.num.copyWith(color: p.ink),
-              decoration: InputDecoration(
-                labelText: 'Множитель',
-                hintText: 'Например, 2 или 0,5',
-                errorText: _error,
+            AppField(
+              label: 'Множитель',
+              child: TextField(
+                key: const ValueKey('scale-factor-field'),
+                controller: _ctrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                style: AppTypography.num.copyWith(color: p.ink),
+                decoration: InputDecoration(
+                  hintText: 'Например, 2 или 0,5',
+                  suffixText: '×',
+                  errorText: _error,
+                ),
+                onChanged: (text) {
+                  final v = CalculationEngine.parseInputDouble(text);
+                  setState(() {
+                    if (v == null || !v.isFinite || v < 0.01 || v > 1000) {
+                      _error = 'Введите множитель от 0,01 до 1000';
+                    } else {
+                      _factor = v;
+                      _error = null;
+                    }
+                  });
+                },
               ),
-              onChanged: (text) {
-                final v = CalculationEngine.parseInputDouble(text);
-                setState(() {
-                  if (v == null || !v.isFinite || v < 0.01 || v > 1000) {
-                    _error = 'Введите множитель от 0,01 до 1000';
-                  } else {
-                    _factor = v;
-                    _error = null;
-                  }
-                });
-              },
             ),
           ] else ...[
-                  if (hasCustomYield) ...[
-                    Wrap(
-                      spacing: Space.x2,
-                      runSpacing: Space.x1,
-                      children: [
-                        ChoiceChip(
-                          key: const ValueKey('scale-target-basis-yield'),
-                          label: Text(
-                            'Выход блюда (${CalculationEngine.formatGrams(currentYield)} г)',
-                          ),
-                          selected: _targetYieldBasis,
-                          showCheckmark: false,
-                          materialTapTargetSize: MaterialTapTargetSize.padded,
-                          onSelected: (_) =>
-                              setState(() => _targetYieldBasis = true),
-                        ),
-                        ChoiceChip(
-                          key: const ValueKey('scale-target-basis-raw'),
-                          label: Text(
-                            'Сырьё нетто (${CalculationEngine.formatGrams(rawNet)} г)',
-                          ),
-                          selected: !_targetYieldBasis,
-                          showCheckmark: false,
-                          materialTapTargetSize: MaterialTapTargetSize.padded,
-                          onSelected: (_) =>
-                              setState(() => _targetYieldBasis = false),
-                        ),
-                      ],
+            if (hasCustomYield) ...[
+              Wrap(
+                spacing: Space.x2,
+                runSpacing: Space.x1,
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('scale-target-basis-yield'),
+                    label: Text(
+                      'Выход блюда (${CalculationEngine.formatGrams(currentYield)} г)',
                     ),
-                    const SizedBox(height: Space.x2),
-                  ] else
+                    selected: _targetYieldBasis,
+                    showCheckmark: false,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    onSelected: (_) => setState(() => _targetYieldBasis = true),
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('scale-target-basis-raw'),
+                    label: Text(
+                      'Сырьё нетто (${CalculationEngine.formatGrams(rawNet)} г)',
+                    ),
+                    selected: !_targetYieldBasis,
+                    showCheckmark: false,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    onSelected: (_) =>
+                        setState(() => _targetYieldBasis = false),
+                  ),
+                ],
+              ),
+              const SizedBox(height: Space.x2),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(bottom: Space.x2),
+                child: Text(
+                  'Пересчёт по нетто сырья (${CalculationEngine.formatGrams(rawNet)} г), так как выход не указан.',
+                  style: AppTypography.caption.copyWith(color: p.inkSecondary),
+                ),
+              ),
+            Wrap(
+              spacing: Space.x2,
+              runSpacing: Space.x1,
+              children: [
+                for (final preset in _targetPresets)
+                  ChoiceChip(
+                    key: ValueKey('scale-target-preset-$preset'),
+                    label: Text('$preset г'),
+                    selected: CalculationEngine.parseInputDouble(
+                              _targetCtrl.text,
+                            ) ==
+                            preset.toDouble() &&
+                        computedTargetError == null,
+                    showCheckmark: false,
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    onSelected: (_) => _selectTargetPreset(preset),
+                  ),
+              ],
+            ),
+            const SizedBox(height: Space.x3),
+            AppField(
+              label: useYieldBasis
+                  ? 'Нужный вес готового блюда'
+                  : 'Нужное сырьё нетто',
+              child: TextField(
+                key: const ValueKey('scale-target-field'),
+                controller: _targetCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                style: AppTypography.num.copyWith(color: p.ink),
+                decoration: InputDecoration(
+                  hintText: 'Например, 1000',
+                  suffixText: 'г',
+                  errorText: _targetError ?? computedTargetError,
+                ),
+                onChanged: (_) => setState(() => _targetError = null),
+              ),
+            ),
+          ],
+          if (hasCustomYield && !(_byTargetWeight && useYieldBasis)) ...[
+            const SizedBox(height: Space.x2),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              title: Text(
+                'Менять и выход блюда',
+                style: AppTypography.bodySm.copyWith(color: p.ink),
+              ),
+              value: _scaleYield,
+              onChanged: (v) => setState(() => _scaleYield = v),
+            ),
+          ],
+          if (valid && rawNet > 0) ...[
+            const SizedBox(height: Space.x2),
+            Container(
+              padding: const EdgeInsets.all(Space.x3),
+              decoration: BoxDecoration(
+                color: p.sunken,
+                borderRadius: Radii.fieldAll,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_byTargetWeight)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: Space.x2),
+                      padding: const EdgeInsets.only(bottom: Space.x1),
                       child: Text(
-                        'Пересчёт по нетто сырья (${CalculationEngine.formatGrams(rawNet)} г), так как выход не указан.',
-                        style: AppTypography.caption
-                            .copyWith(color: p.inkSecondary),
+                        'Коэффициент: ×${CalculationEngine.formatMacro(effectiveFactor)}',
+                        key: const ValueKey('scale-computed-factor'),
+                        style: AppTypography.numSm.copyWith(
+                          color: p.accent,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  Wrap(
-                    spacing: Space.x2,
-                    runSpacing: Space.x1,
-                    children: [
-                      for (final preset in _targetPresets)
-                        ChoiceChip(
-                          key: ValueKey('scale-target-preset-$preset'),
-                          label: Text('$preset г'),
-                          selected:
-                              CalculationEngine.parseInputDouble(
-                                        _targetCtrl.text,
-                                      ) ==
-                                      preset.toDouble() &&
-                                  computedTargetError == null,
-                          showCheckmark: false,
-                          materialTapTargetSize: MaterialTapTargetSize.padded,
-                          onSelected: (_) => _selectTargetPreset(preset),
-                        ),
-                    ],
+                  Text(
+                    'Сырьё нетто: ${UiFormat.grams(rawNet)} г → '
+                    '${UiFormat.grams(CalculationMath.round1(rawNet * effectiveFactor))} г',
+                    style: AppTypography.numSm.copyWith(color: p.ink),
                   ),
-                  const SizedBox(height: Space.x3),
-                  TextField(
-                    key: const ValueKey('scale-target-field'),
-                    controller: _targetCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    style: AppTypography.num.copyWith(color: p.ink),
-                    decoration: InputDecoration(
-                      labelText: useYieldBasis
-                          ? 'Нужный вес готового блюда, г'
-                          : 'Нужное сырьё нетто, г',
-                      hintText: 'Например, 1000',
-                      suffixText: 'г',
-                      errorText: _targetError ?? computedTargetError,
+                  if (hasCustomYield && applyScaleYield)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Space.x1),
+                      child: Text(
+                        'Вес готового блюда: ${UiFormat.grams(currentYield)} г → '
+                        '${UiFormat.grams(CalculationMath.round1(currentYield * effectiveFactor))} г',
+                        style:
+                            AppTypography.numSm.copyWith(color: p.inkSecondary),
+                      ),
                     ),
-                    onChanged: (_) => setState(() => _targetError = null),
-                  ),
                 ],
-                if (hasCustomYield && !(_byTargetWeight && useYieldBasis)) ...[
-                  const SizedBox(height: Space.x2),
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    materialTapTargetSize: MaterialTapTargetSize.padded,
-                    title: Text(
-                      'Масштабировать и вес готового блюда',
-                      style: AppTypography.bodySm.copyWith(color: p.ink),
-                    ),
-                    value: _scaleYield,
-                    onChanged: (v) => setState(() => _scaleYield = v),
-                  ),
-                ],
-                if (valid && rawNet > 0) ...[
-                  const SizedBox(height: Space.x2),
-                  Container(
-                    padding: const EdgeInsets.all(Space.x3),
-                    decoration: BoxDecoration(
-                      color: p.sunken,
-                      borderRadius: Radii.fieldAll,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_byTargetWeight)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: Space.x1),
-                            child: Text(
-                              'Коэффициент: ×${CalculationEngine.formatMacro(effectiveFactor)}',
-                              key: const ValueKey('scale-computed-factor'),
-                              style: AppTypography.numSm.copyWith(
-                                color: p.accent,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        Text(
-                          'Сырьё нетто: ${CalculationEngine.formatGrams(rawNet)} г → '
-                          '${CalculationEngine.formatGrams(CalculationMath.round1(rawNet * effectiveFactor))} г',
-                          style: AppTypography.numSm.copyWith(color: p.ink),
-                        ),
-                        if (hasCustomYield && applyScaleYield)
-                          Padding(
-                            padding: const EdgeInsets.only(top: Space.x1),
-                            child: Text(
-                              'Вес готового блюда: ${CalculationEngine.formatGrams(currentYield)} г → '
-                              '${CalculationEngine.formatGrams(CalculationMath.round1(currentYield * effectiveFactor))} г',
-                              style: AppTypography.numSm
-                                  .copyWith(color: p.inkSecondary),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 }
-

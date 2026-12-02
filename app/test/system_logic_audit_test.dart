@@ -407,7 +407,10 @@ void main() {
                 product: beet.copyWith(name: 'Яйцо куриное'),
                 initialGrams: 100,
                 onConfirm: (g, _) => saved = g))));
-    await tester.tap(find.byKey(const ValueKey('numpad-extras-toggle')));
+    final extrasBtn = find.byKey(const ValueKey('numpad-extras-toggle'));
+    await tester.ensureVisible(extrasBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(extrasBtn);
     await tester.pumpAndSettle();
     final eggChip = find.textContaining('1 шт. (1 категория');
     await tester.ensureVisible(eggChip);
@@ -487,8 +490,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await n.flushPendingSaves();
   });
-  testWidgets(
-      'Retention settings preserve decimals and reject zero and junk',
+  testWidgets('Retention settings preserve decimals and reject zero and junk',
       (tester) async {
     final n = DishNotifier();
     // Тройка сохранности есть только у старого расчёта (legacy).
@@ -500,7 +502,7 @@ void main() {
         child: const MaterialApp(home: RecipeEditorScreen())));
     await tester.tap(find.byKey(const ValueKey('heat-process-row')));
     await tester.pumpAndSettle();
-    final p = find.widgetWithText(TextField, 'Белки %');
+    final p = find.byKey(const ValueKey('retention-protein-field'));
     expect(tester.widget<TextField>(p).controller!.text, '94,56');
     await tester.enterText(p, 'junk');
     await tester.tap(find.text('Применить'));
@@ -526,14 +528,24 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: SingleChildScrollView(child: MacroSummaryBar(result: r)))));
-    expect(find.textContaining('Порция 200 г: Б: 1,41'), findsOneWidget);
+    expect(find.text('Порция 200\u00A0г'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('portion-result')),
+            matching: find.text('Б\u00A01,41\u00A0г')),
+        findsOneWidget);
     final field = find.byKey(const ValueKey('portion-grams'));
     await tester.ensureVisible(field);
     await tester.enterText(field, '0');
     await tester.pump();
-    expect(find.text('Введите массу от 0,1 до 9999999 г'), findsOneWidget);
+    expect(find.text('Введите массу от 0,1 до 9 999 999 г'), findsOneWidget);
     await tester.enterText(field, '100');
     await tester.pump();
-    expect(find.textContaining('Порция 100 г: Б: 0,71'), findsOneWidget);
+    expect(find.text('Порция 100\u00A0г'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('portion-result')),
+            matching: find.text('Б\u00A00,71\u00A0г')),
+        findsOneWidget);
   });
 }

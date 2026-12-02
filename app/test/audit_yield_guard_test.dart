@@ -85,13 +85,20 @@ void main() {
 
     final field = find.byKey(const ValueKey('actual-yield'));
     expect(field, findsOneWidget);
-    await tester.enterText(field, '10');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('key-1')));
+    await tester.tap(find.byKey(const ValueKey('key-0')));
     await tester.pumpAndSettle();
 
     // The invalid value must be refused, not stored, and the screen must live.
     expect(tester.takeException(), isNull);
     expect(notifier.state.customYieldGrams, 750);
-    expect(find.textContaining('вес'), findsWidgets);
+    expect(find.textContaining('Введите от'), findsOneWidget);
+    final confirm = find.descendant(
+      of: find.byKey(const ValueKey('numpad-confirm')),
+      matching: find.byType(InkWell),
+    );
+    expect(tester.widget<InkWell>(confirm).onTap, isNull);
   });
 }

@@ -140,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Открываем модалку добавления продуктов из редактора.
-    await tester.tap(find.text('Добавить продукт'));
+    await tester.tap(find.text('Добавить продукт').last);
     await tester.pumpAndSettle();
 
     expect(find.byType(SearchProductModal), findsOneWidget);

@@ -37,7 +37,7 @@ class InstrumentSlab extends StatelessWidget {
         borderRadius: radius,
         border: Border.all(
           color: p.isDark ? p.slabEdge : p.slabEdge.withOpacity(0.65),
-          width: p.isDark ? 1.25 : 1,
+          width: p.isDark ? 1.5 : 1,
         ),
       ),
       child: Material(
@@ -89,9 +89,10 @@ class GroupedSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: radius,
-        border: p.isDark
-            ? Border.all(color: p.borderStatic.withOpacity(0.8), width: 1)
-            : null,
+        border: Border.all(
+          color: p.borderStatic,
+          width: p.isDark ? 1.25 : 1,
+        ),
       ),
       child: Material(
         color: Colors.transparent,

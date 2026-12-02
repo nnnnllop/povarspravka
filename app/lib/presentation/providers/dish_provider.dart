@@ -14,6 +14,7 @@ import '../../core/calculation/models/ingredient.dart';
 import '../../core/calculation/models/loss_group.dart';
 import '../../core/calculation/models/product.dart';
 import '../../data/repositories/dish_storage_repository.dart';
+import 'settings_provider.dart';
 
 final dishStorageRepositoryProvider = Provider<DishStorageRepository>((ref) {
   return DishStorageRepository();
@@ -50,6 +51,7 @@ final dishProvider = StateNotifierProvider<DishNotifier, Dish>((ref) {
   return DishNotifier(
     storage: storage,
     savedDishesNotifier: savedNotifier,
+    getDefaultProcess: () => ref.read(appSettingsProvider).defaultProcess,
     onRecoveryNotice: (notice) =>
         ref.read(storageRecoveryNoticeProvider.notifier).state = notice,
     onCompatibilityNotice: (notice) =>
@@ -97,10 +99,16 @@ final calculationErrorProvider = Provider<String?>((ref) {
     CalculationEngine.calculate(dish);
     return null;
   } on ArgumentError catch (e) {
-    return e.message.toString();
+    return switch (e.name) {
+      'customYieldGrams' => 'Укажите вес готового блюда от 1\u00A0г.',
+      'retention' => 'Укажите сохранность БЖУ от 1\u00A0% до 100\u00A0%.',
+      'wastePct' => 'Проверьте отходы продукта: должно быть меньше 100\u00A0%.',
+      'weightGrams' => 'Проверьте массу ингредиентов.',
+      _ => 'Проверьте состав и пищевую ценность продуктов.',
+    };
   } catch (e) {
     // RA-22: прочие ошибки данных — общее сообщение; ошибка программы — дальше.
-    if (CalculationEngine.isDataError(e)) return 'Ошибка данных блюда';
+    if (CalculationEngine.isDataError(e)) return 'Проверьте данные блюда.';
     rethrow;
   }
 });
@@ -212,6 +220,31 @@ class SavedDishesNotifier extends StateNotifier<List<Dish>> {
 
   Future<void> deleteDish(String id) => _tracked(() async {
         final updated = state.where((d) => d.id != id).toList();
+        await _storage.saveAll(activeDraft: _latestDraft, savedDishes: updated);
+        state = updated;
+      }, trackRetry: true);
+
+  /// Атомарно удаляет пакет выбранных блюд из библиотеки.
+  Future<void> deleteDishes(Set<String> ids) => _tracked(() async {
+        if (ids.isEmpty) return;
+        final updated = state.where((d) => !ids.contains(d.id)).toList();
+        await _storage.saveAll(activeDraft: _latestDraft, savedDishes: updated);
+        state = updated;
+      }, trackRetry: true);
+
+  /// Восстанавливает пакет удалённых блюд на их исходные позиции (Undo).
+  Future<void> restoreDishes(List<(int, Dish)> removed) => _tracked(() async {
+        if (removed.isEmpty) return;
+        final updated = List<Dish>.from(state);
+        final existingIds = {for (final d in updated) d.id};
+        final sorted = List<(int, Dish)>.from(removed)
+          ..sort((a, b) => a.$1.compareTo(b.$1));
+        for (final (idx, dish) in sorted) {
+          final snap = _snapshot(dish);
+          if (existingIds.add(snap.id)) {
+            updated.insert(idx.clamp(0, updated.length), snap);
+          }
+        }
         await _storage.saveAll(activeDraft: _latestDraft, savedDishes: updated);
         state = updated;
       }, trackRetry: true);
@@ -385,16 +418,19 @@ class DishNotifier extends StateNotifier<Dish> {
   String? storageCompatibilityNotice;
   final void Function(String notice)? _onRecoveryNotice;
   final void Function(String notice)? _onCompatibilityNotice;
+  final HeatProcess Function()? _getDefaultProcess;
   bool _initCompleted = false;
   bool _pendingLibraryRetry = false;
 
   DishNotifier({
     DishStorageRepository? storage,
     SavedDishesNotifier? savedDishesNotifier,
+    HeatProcess Function()? getDefaultProcess,
     void Function(String notice)? onRecoveryNotice,
     void Function(String notice)? onCompatibilityNotice,
   })  : _storage = storage,
         _savedDishesNotifier = savedDishesNotifier,
+        _getDefaultProcess = getDefaultProcess,
         _onRecoveryNotice = onRecoveryNotice,
         _onCompatibilityNotice = onCompatibilityNotice,
         // Новое блюдо — без тепловой обработки (задача 2026-11-03), как и
@@ -964,18 +1000,13 @@ class DishNotifier extends StateNotifier<Dish> {
     _persist();
   }
 
-  void createNewDish() {
+  void createNewDish({HeatProcess? process}) {
     _pendingLibraryRetry = false;
-    // Новое блюдо — `cold` (задача 2026-11-03): пока повар не выбрал
-    // способ, потерь нет, а вес готового блюда не угадывается. Прежняя
-    // глобальная тройка 0,94 / 0,88 / 0,91 на салат или морс занижала их
-    // калорийность на 7–12 %.
-    //
-    // Повар переключает способ в диалоге «Параметры расчета и бланка»;
-    // `legacy` остаётся доступным и воспроизводит поведение старых рецептур.
+    final resolvedProcess =
+        process ?? _getDefaultProcess?.call() ?? HeatProcess.cold;
     state = Dish.withProcess(
       id: _newId(),
-      process: HeatProcess.cold,
+      process: resolvedProcess,
       blankMode: state.blankMode,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),

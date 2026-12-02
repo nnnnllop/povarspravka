@@ -175,7 +175,8 @@ class _MemFavRepo extends FavoriteProductsRepository {
 
 void main() {
   group('v1.9.0 Data Safety (B-01..B-05, P2-7)', () {
-    test('B-03 & P2-7: setCategory marks isDirty and setDishCategory keeps updatedAt',
+    test(
+        'B-03 & P2-7: setCategory marks isDirty and setDishCategory keeps updatedAt',
         () async {
       final initialTs = DateTime(2026, 1, 10, 12, 0);
       final dish = Dish(
@@ -267,8 +268,10 @@ void main() {
         ProviderScope(
           overrides: [
             dishStorageRepositoryProvider.overrideWithValue(storage),
-            productRepositoryProvider.overrideWithValue(_FakeProductRepo(const [])),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            productRepositoryProvider
+                .overrideWithValue(_FakeProductRepo(const [])),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(theme: AppTheme.light, home: const HomeScreen()),
@@ -276,7 +279,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final c = ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
+      final c =
+          ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
       expect(c.read(dishProvider.notifier).hasUnsavedDraftContent, isTrue);
 
       await tester.tap(find.text('Старый суп'));
@@ -304,8 +308,10 @@ void main() {
         ProviderScope(
           overrides: [
             dishStorageRepositoryProvider.overrideWithValue(storage),
-            productRepositoryProvider.overrideWithValue(_FakeProductRepo(const [])),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            productRepositoryProvider
+                .overrideWithValue(_FakeProductRepo(const [])),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(theme: AppTheme.light, home: const HomeScreen()),
@@ -320,7 +326,8 @@ void main() {
       await tester.tap(find.text('Удалить').last);
       await tester.pumpAndSettle();
 
-      final c = ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
+      final c =
+          ProviderScope.containerOf(tester.element(find.byType(HomeScreen)));
       expect(c.read(savedDishesProvider), isEmpty);
       expect(c.read(dishProvider).ingredients, isEmpty);
 
@@ -339,8 +346,10 @@ void main() {
         ProviderScope(
           overrides: [
             dishStorageRepositoryProvider.overrideWithValue(storage),
-            productRepositoryProvider.overrideWithValue(_FakeProductRepo(const [])),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            productRepositoryProvider
+                .overrideWithValue(_FakeProductRepo(const [])),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(theme: AppTheme.light, home: const HomeScreen()),
@@ -348,13 +357,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('persistence-error-banner')), findsOneWidget);
-      expect(find.textContaining('Не удалось прочитать'), findsOneWidget);
+      expect(find.byKey(const ValueKey('persistence-error-banner')),
+          findsOneWidget);
+      expect(find.text('Библиотека не открылась.\nДанные на месте.'),
+          findsOneWidget);
       expect(find.text('Сохранённых блюд пока нет'), findsNothing);
     });
   });
 
-  group('v1.9.0 Unified 4/9/4 Kcal, Numpad & Search (B-07..B-12, A-01..A-04)', () {
+  group('v1.9.0 Unified 4/9/4 Kcal, Numpad & Search (B-07..B-12, A-01..A-04)',
+      () {
     test('UiFormat uses 4/9/4 and prints source footnote when diff >= 1 kcal',
         () {
       expect(UiFormat.productKcal(_apple), 44.4);
@@ -362,7 +374,8 @@ void main() {
       expect(UiFormat.sourceKcalFootnote(_potato), isNull);
     });
 
-    testWidgets('B-07: Search list, ProductInfoCardSheet & CustomNumpad agree on 44,4 kcal',
+    testWidgets(
+        'B-07: Search list, ProductInfoCardSheet & CustomNumpad agree on 44,4 kcal',
         (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
@@ -374,7 +387,8 @@ void main() {
           overrides: [
             dishStorageRepositoryProvider.overrideWithValue(_MemDishStorage()),
             productRepositoryProvider.overrideWithValue(repo),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(
@@ -388,18 +402,28 @@ void main() {
       expect(find.textContaining('44,4 ккал'), findsOneWidget);
       await tester.tap(find.byTooltip('Сведения о продукте'));
       await tester.pumpAndSettle();
-      expect(find.text('44,4 ккал'), findsOneWidget);
-      expect(find.textContaining('по источнику 47,0'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ProductInfoCardSheet),
+          matching: find.text('44,4 ккал'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('По источнику: 47,0\u00A0ккал'), findsOneWidget);
       await tester.tap(find.byTooltip('Закрыть').last);
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Яблоки свежие'));
       await tester.pumpAndSettle();
       expect(find.textContaining('44,4 ккал / 100 г'), findsOneWidget);
-      expect(find.text('по источнику 47,0'), findsOneWidget);
+      expect(find.text('по источнику 47,0'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('numpad-kcal-info')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('47,0 ккал'), findsOneWidget);
     });
 
-    testWidgets('B-09: temporary wastePct edit in numpad does not pollute recent list',
+    testWidgets(
+        'B-09: temporary wastePct edit in numpad does not pollute recent list',
         (tester) async {
       final repo = _FakeProductRepo(const [_potato]);
       await tester.pumpWidget(
@@ -407,7 +431,8 @@ void main() {
           overrides: [
             dishStorageRepositoryProvider.overrideWithValue(_MemDishStorage()),
             productRepositoryProvider.overrideWithValue(repo),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(
@@ -422,7 +447,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('waste-edit-toggle')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('35%'));
+      await tester.tap(find.text('35\u00A0%'));
       await tester.pump();
       await tester.tap(find.byKey(const ValueKey('waste-edit-done')));
       await tester.pumpAndSettle();
@@ -481,7 +506,8 @@ void main() {
       // Immediate >=100% validation in waste mode + waste chip semantics.
       await tester.tap(find.byKey(const ValueKey('waste-edit-toggle')));
       await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('Установить отходы 15%'), findsOneWidget);
+      expect(
+          find.bySemanticsLabel('Установить отходы 15\u00A0%'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('key-1')));
       await tester.tap(find.byKey(const ValueKey('key-0')));
       await tester.tap(find.byKey(const ValueKey('key-0')));
@@ -518,7 +544,8 @@ void main() {
       expect(notifier.state.results.any((p) => p.id == _potato.id), isFalse);
     });
 
-    testWidgets('B-06: BlankPreviewScreen shows CalcErrorBanner on invalid dish',
+    testWidgets(
+        'B-06: BlankPreviewScreen shows CalcErrorBanner on invalid dish',
         (tester) async {
       final bad = Dish(
         id: 'bad',
@@ -551,7 +578,8 @@ void main() {
   });
 
   group('v1.9.0 Secondary Sheets (B-13..B-15, P1-5, P1-7)', () {
-    testWidgets('MenuBuilderSheet shows no-yield banner and keeps sheet open on copy',
+    testWidgets(
+        'MenuBuilderSheet shows no-yield banner and keeps sheet open on copy',
         (tester) async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -582,11 +610,13 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: AppTheme.light,
-          home: Scaffold(body: MenuBuilderSheet(dishes: [dNoYield, dWithYield])),
+          home:
+              Scaffold(body: MenuBuilderSheet(dishes: [dNoYield, dWithYield])),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('menu-no-yield-banner')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey('menu-no-yield-banner')), findsOneWidget);
       expect(find.textContaining('Салат без веса'), findsWidgets);
 
       // Decrement clamps to 10 g (60 - 50 = 10 g).
@@ -631,13 +661,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('1 — Борщ классический длинное название'), findsOneWidget);
+      expect(
+          find.text('1 — Борщ классический длинное название'), findsOneWidget);
       expect(find.text('2 — Каша рисовая молочная'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('compare-swap-btn')));
       await tester.pumpAndSettle();
       expect(find.text('1 — Каша рисовая молочная'), findsOneWidget);
-      expect(find.text('2 — Борщ классический длинное название'), findsOneWidget);
+      expect(
+          find.text('2 — Борщ классический длинное название'), findsOneWidget);
     });
 
     testWidgets('BatchExportSheet pluralizes and truncates skipped list at 5',
@@ -673,7 +705,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
           ],
           child: MaterialApp(
             theme: AppTheme.light,

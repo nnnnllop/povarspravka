@@ -8,6 +8,7 @@ import '../../core/theme/app_space.dart';
 import '../../core/theme/app_typography.dart';
 import '../providers/search_provider.dart';
 import 'app_buttons.dart';
+import 'app_field.dart';
 import 'app_sheet.dart';
 
 /// Шторка создания/редактирования своего продукта или сохранения готового
@@ -23,6 +24,7 @@ class CustomProductFormSheet extends ConsumerStatefulWidget {
   final bool initialIsDish;
   final String? sheetTitle;
   final String? sheetSubtitle;
+  final String? warningText;
 
   const CustomProductFormSheet({
     super.key,
@@ -36,6 +38,7 @@ class CustomProductFormSheet extends ConsumerStatefulWidget {
     this.initialIsDish = false,
     this.sheetTitle,
     this.sheetSubtitle,
+    this.warningText,
   });
 
   static Future<Product?> show(
@@ -50,6 +53,7 @@ class CustomProductFormSheet extends ConsumerStatefulWidget {
     bool initialIsDish = false,
     String? sheetTitle,
     String? sheetSubtitle,
+    String? warningText,
   }) {
     FocusManager.instance.primaryFocus?.unfocus();
     return showModalBottomSheet<Product>(
@@ -69,6 +73,7 @@ class CustomProductFormSheet extends ConsumerStatefulWidget {
         initialIsDish: initialIsDish,
         sheetTitle: sheetTitle,
         sheetSubtitle: sheetSubtitle,
+        warningText: warningText,
       ),
     );
   }
@@ -115,7 +120,8 @@ class _CustomProductFormSheetState
     _initPText = pVal != null ? CalculationEngine.formatMacro(pVal) : '';
     _initFText = fVal != null ? CalculationEngine.formatMacro(fVal) : '';
     _initCText = cVal != null ? CalculationEngine.formatMacro(cVal) : '';
-    _initKcalText = kcalVal != null ? CalculationEngine.formatKcal(kcalVal) : '0';
+    _initKcalText =
+        kcalVal != null ? CalculationEngine.formatKcal(kcalVal) : '0';
     _initWasteText = CalculationEngine.formatWastePercent(wasteVal);
     _initIsDishVal = init?.isDishOnly ?? widget.initialIsDish;
 
@@ -306,20 +312,42 @@ class _CustomProductFormSheetState
       required Key fieldKey,
       required TextEditingController ctrl,
       required String label,
+      required String suffix,
+      String? hintText,
       bool hasError = false,
+      Widget? prefixIcon,
+      String? helperText,
       void Function(String)? onChanged,
     }) {
-      return TextField(
-        key: fieldKey,
-        controller: ctrl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        style: AppTypography.num.copyWith(color: p.ink),
-        decoration: InputDecoration(
-          isDense: true,
-          labelText: label,
-          error: hasError ? const SizedBox.shrink() : null,
+      return AppField(
+        label: label,
+        child: TextField(
+          key: fieldKey,
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: AppTypography.num.copyWith(color: p.ink),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: hintText,
+            hintStyle: AppTypography.num.copyWith(color: p.inkMuted),
+            suffixIcon: Padding(
+              padding: const EdgeInsets.only(right: Space.x3),
+              child: Text(
+                suffix,
+                style: AppTypography.bodySm.copyWith(color: p.inkSecondary),
+              ),
+            ),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 0,
+              minHeight: 0,
+            ),
+            prefixIcon: prefixIcon,
+            helperText: helperText,
+            helperStyle: AppTypography.caption.copyWith(color: p.inkMuted),
+            error: hasError ? const SizedBox.shrink() : null,
+          ),
+          onChanged: onChanged,
         ),
-        onChanged: onChanged,
       );
     }
 
@@ -334,7 +362,9 @@ class _CustomProductFormSheetState
       numField(
         fieldKey: const ValueKey('custom-protein'),
         ctrl: _pCtrl,
-        label: 'Белки, г',
+        label: 'Белки',
+        suffix: 'г',
+        hintText: '0',
         hasError: _errorField == _CustomFieldError.macros,
         onChanged: (_) => setState(() {
           clearError();
@@ -344,7 +374,9 @@ class _CustomProductFormSheetState
       numField(
         fieldKey: const ValueKey('custom-fat'),
         ctrl: _fCtrl,
-        label: 'Жиры, г',
+        label: 'Жиры',
+        suffix: 'г',
+        hintText: '0',
         hasError: _errorField == _CustomFieldError.macros,
         onChanged: (_) => setState(() {
           clearError();
@@ -354,7 +386,9 @@ class _CustomProductFormSheetState
       numField(
         fieldKey: const ValueKey('custom-carbs'),
         ctrl: _cCtrl,
-        label: 'Углеводы, г',
+        label: 'Углеводы',
+        suffix: 'г',
+        hintText: '0',
         hasError: _errorField == _CustomFieldError.macros,
         onChanged: (_) => setState(() {
           clearError();
@@ -422,6 +456,7 @@ class _CustomProductFormSheetState
         title: title,
         subtitle: subtitle,
         showHandle: true,
+        showClose: true,
         maxHeightFactor: 0.9,
         noticeText: _error,
         noticeIsError: true,
@@ -432,19 +467,30 @@ class _CustomProductFormSheetState
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              key: const ValueKey('custom-name'),
-              controller: _nameCtrl,
-              textCapitalization: TextCapitalization.sentences,
-              onChanged: (_) {
-                if (_errorField == _CustomFieldError.name) {
-                  setState(clearError);
-                }
-              },
-              decoration: InputDecoration(
-                labelText: 'Название продукта',
-                hintText: 'Например, соус терияки',
-                errorText: _errorField == _CustomFieldError.name ? _error : null,
+            if (widget.warningText != null &&
+                widget.warningText!.trim().isNotEmpty) ...[
+              AppWarningCallout(
+                key: const ValueKey('semi-finished-yield-warning'),
+                text: widget.warningText!,
+              ),
+              const SizedBox(height: Space.x3),
+            ],
+            AppField(
+              label: 'Название продукта',
+              child: TextField(
+                key: const ValueKey('custom-name'),
+                controller: _nameCtrl,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (_) {
+                  if (_errorField == _CustomFieldError.name) {
+                    setState(clearError);
+                  }
+                },
+                decoration: InputDecoration(
+                  hintText: 'Например, соус терияки',
+                  errorText:
+                      _errorField == _CustomFieldError.name ? _error : null,
+                ),
               ),
             ),
             const SizedBox(height: Space.x3),
@@ -454,6 +500,19 @@ class _CustomProductFormSheetState
                   macroFields[0],
                   const SizedBox(height: Space.x2),
                   macroFields[1],
+                  const SizedBox(height: Space.x2),
+                  macroFields[2],
+                ],
+              )
+            else if (size.width <= 380)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Expanded(child: macroFields[0]),
+                    const SizedBox(width: Space.x2),
+                    Expanded(child: macroFields[1]),
+                  ]),
                   const SizedBox(height: Space.x2),
                   macroFields[2],
                 ],
@@ -474,6 +533,15 @@ class _CustomProductFormSheetState
                 fieldKey: const ValueKey('custom-kcal'),
                 ctrl: _kcalCtrl,
                 label: _kcalManual ? 'Ккал / 100 г' : 'Ккал (авто)',
+                suffix: 'ккал',
+                prefixIcon: !_kcalManual
+                    ? Icon(
+                        Icons.calculate_outlined,
+                        size: IconSizes.xs,
+                        color: p.accent,
+                      )
+                    : null,
+                helperText: !_kcalManual ? 'Считается по 4/9/4' : null,
                 hasError: _errorField == _CustomFieldError.kcal,
                 onChanged: (_) => setState(() {
                   clearError();
@@ -484,18 +552,29 @@ class _CustomProductFormSheetState
               numField(
                 fieldKey: const ValueKey('custom-waste'),
                 ctrl: _wasteCtrl,
-                label: 'Отходы, %',
+                label: 'Отходы',
+                suffix: '%',
                 hasError: _errorField == _CustomFieldError.waste,
                 onChanged: (_) => setState(clearError),
               ),
             ] else
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
                     child: numField(
                       fieldKey: const ValueKey('custom-kcal'),
                       ctrl: _kcalCtrl,
                       label: _kcalManual ? 'Ккал / 100 г' : 'Ккал (авто)',
+                      suffix: 'ккал',
+                      prefixIcon: !_kcalManual
+                          ? Icon(
+                              Icons.calculate_outlined,
+                              size: IconSizes.xs,
+                              color: p.accent,
+                            )
+                          : null,
+                      helperText: !_kcalManual ? 'Считается по 4/9/4' : null,
                       hasError: _errorField == _CustomFieldError.kcal,
                       onChanged: (_) => setState(() {
                         clearError();
@@ -508,17 +587,19 @@ class _CustomProductFormSheetState
                     child: numField(
                       fieldKey: const ValueKey('custom-waste'),
                       ctrl: _wasteCtrl,
-                      label: 'Отходы, %',
+                      label: 'Отходы',
+                      suffix: '%',
                       hasError: _errorField == _CustomFieldError.waste,
                       onChanged: (_) => setState(clearError),
                     ),
                   ),
                 ],
               ),
-            if (_kcalManual)
+            if (_kcalManual) ...[
+              const SizedBox(height: Space.x2),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
+                child: OutlinedButton.icon(
                   key: const ValueKey('custom-kcal-recalc-btn'),
                   onPressed: () {
                     AppHaptics.toggle();
@@ -528,9 +609,9 @@ class _CustomProductFormSheetState
                       _recalcKcalIfAuto();
                     });
                   },
-                  style: TextButton.styleFrom(
+                  style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, kMinTapTarget),
-                    padding: const EdgeInsets.symmetric(horizontal: Space.x2),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x3),
                   ),
                   icon: const Icon(
                     Icons.calculate_outlined,
@@ -539,6 +620,7 @@ class _CustomProductFormSheetState
                   label: const Text('Пересчитать по БЖУ'),
                 ),
               ),
+            ],
             const SizedBox(height: Space.x2),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -546,6 +628,10 @@ class _CustomProductFormSheetState
               title: Text(
                 'Готовое блюдо',
                 style: AppTypography.bodySm.copyWith(color: p.ink),
+              ),
+              subtitle: Text(
+                'Без потерь при готовке, попадёт в раздел «Готовые»',
+                style: AppTypography.caption.copyWith(color: p.inkSecondary),
               ),
               value: _isDish,
               onChanged: (v) => setState(() => _isDish = v),

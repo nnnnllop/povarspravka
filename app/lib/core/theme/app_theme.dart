@@ -90,6 +90,7 @@ class AppTheme {
       // Все таргеты по умолчанию — с паддингом до 48 dp.
       materialTapTargetSize: MaterialTapTargetSize.padded,
       visualDensity: VisualDensity.standard,
+      splashFactory: InkRipple.splashFactory,
     );
 
     final textTheme = base.textTheme.copyWith(
@@ -126,8 +127,11 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: const RoundedRectangleBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: Radii.cardAll,
+          side: p.isDark
+              ? BorderSide.none
+              : BorderSide(color: p.borderStatic, width: 1),
         ),
       ),
       dividerTheme: DividerThemeData(
@@ -304,17 +308,29 @@ class AppTheme {
       popupMenuTheme: PopupMenuThemeData(
         color: p.surface,
         surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shadowColor: p.ink.withOpacity(p.isDark ? 0.45 : 0.16),
         textStyle: AppTypography.body.copyWith(color: p.ink),
-        shape: RoundedRectangleBorder(borderRadius: Radii.fieldAll),
+        shape: RoundedRectangleBorder(
+          borderRadius: Radii.fieldAll,
+          side: BorderSide(color: p.borderStatic, width: 1),
+        ),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? p.onAccent : p.surface,
+          (states) => states.contains(WidgetState.selected)
+              ? (p.isDark ? p.ink : p.surface)
+              : p.surface,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? p.accent : p.sunken,
+          (states) =>
+              states.contains(WidgetState.selected) ? p.accent : p.sunken,
         ),
-        trackOutlineColor: WidgetStatePropertyAll(p.border),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? p.accent : p.border,
+        ),
+        trackOutlineWidth: const WidgetStatePropertyAll(1),
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
       sliderTheme: SliderThemeData(

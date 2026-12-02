@@ -115,13 +115,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Нетто 100 г'), findsOneWidget);
-    expect(find.text('Нетто 80 г'), findsOneWidget);
-    expect(find.text('Введено брутто 100 г · отходы 20\u00A0%'), findsOneWidget);
+    expect(find.text('Нетто 100\u00A0г'), findsOneWidget);
+    expect(find.text('Нетто 80\u00A0г'), findsOneWidget);
+    expect(find.text('брутто\u00A0100\u00A0г (−20\u00A0%)'), findsOneWidget);
     expect(find.textContaining('брутто'), findsOneWidget);
   });
 
-  testWidgets('F03 CustomNumpadSheet live kcal matches Ingredient.blankKcalInDish',
+  testWidgets(
+      'F03 CustomNumpadSheet live kcal matches Ingredient.blankKcalInDish',
       (tester) async {
     const ing = Ingredient(
       id: 'p1',
@@ -216,7 +217,8 @@ void main() {
     }
   });
 
-  testWidgets('HomeScreen selection mode starts empty (Выбрано: 0) and fits 320x568 @2x',
+  testWidgets(
+      'HomeScreen selection mode starts empty (Выбрано: 0) and fits 320x568 @2x',
       (tester) async {
     tester.view.physicalSize = const Size(320, 568);
     tester.view.devicePixelRatio = 1.0;
@@ -227,14 +229,18 @@ void main() {
       Dish(
         id: 'd1',
         title: 'Блюдо 1',
-        ingredients: const [Ingredient(id: 'i1', product: _potato, weightGrams: 100)],
+        ingredients: const [
+          Ingredient(id: 'i1', product: _potato, weightGrams: 100)
+        ],
         createdAt: DateTime(2026),
         updatedAt: DateTime(2026),
       ),
       Dish(
         id: 'd2',
         title: 'Блюдо 2',
-        ingredients: const [Ingredient(id: 'i2', product: _potato, weightGrams: 150)],
+        ingredients: const [
+          Ingredient(id: 'i2', product: _potato, weightGrams: 150)
+        ],
         createdAt: DateTime(2026),
         updatedAt: DateTime(2026),
       ),
@@ -248,10 +254,11 @@ void main() {
         ),
         child: ProviderScope(
           overrides: [
-            dishStorageRepositoryProvider
-                .overrideWithValue(_FakeStorage(DishStorageData(savedDishes: dishes))),
+            dishStorageRepositoryProvider.overrideWithValue(
+                _FakeStorage(DishStorageData(savedDishes: dishes))),
             productRepositoryProvider.overrideWithValue(_FakeProductRepo()),
-            customProductsRepositoryProvider.overrideWithValue(_MemCustomRepo()),
+            customProductsRepositoryProvider
+                .overrideWithValue(_MemCustomRepo()),
             favoriteProductsRepositoryProvider.overrideWithValue(_MemFavRepo()),
           ],
           child: MaterialApp(
@@ -263,6 +270,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(const ValueKey('home-overflow-btn')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('home-select-mode-btn')));
     await tester.pumpAndSettle();
 
@@ -301,7 +310,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final captionRect = tester.getRect(find.textContaining('съедобная часть 80 г'));
+    final captionRect = tester.getRect(find.textContaining('80\u00A0г'));
     final quickRect = tester.getRect(find.text('+10 г'));
     expect(captionRect.bottom, lessThanOrEqualTo(quickRect.top + 1.0));
     expect(find.text('Добавить'), findsOneWidget);

@@ -622,7 +622,7 @@ void main() {
       // Sort by kcal/100g keeps higher-density butter dish above potato dish.
       await tester.tap(find.byKey(const ValueKey('home-library-sort-btn')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('По ккал на 100 г'));
+      await tester.tap(find.text('По ккал: сначала больше'));
       await tester.pumpAndSettle();
       expect(
         tester.getTopLeft(find.text('Арбузный салат с маслом')).dy,

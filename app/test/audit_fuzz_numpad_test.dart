@@ -23,17 +23,9 @@ class Harness {
   late WidgetTester tester;
 
   String get readout {
-    // The readout Text carries ValueKey<String>(_currentInput)
-    // (custom_numpad.dart:545). The keypad digits also carry ValueKey<String>
-    // ('1'…'9', ','), so take the LONGEST keyed string.
-    final keyed = tester
-        .widgetList<Text>(find.byType(Text))
-        .where((t) => t.key is ValueKey<String>)
-        .map((t) => t.data)
-        .whereType<String>()
-        .toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
-    return keyed.isEmpty ? '<no readout>' : keyed.first;
+    final w = find.byType(WeightReadout);
+    if (w.evaluate().isEmpty) return '<no readout>';
+    return tester.widget<WeightReadout>(w.first).valueText;
   }
 
   bool get canConfirm {

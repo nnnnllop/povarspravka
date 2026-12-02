@@ -5,12 +5,14 @@ import '../../core/calculation/calculation_validation.dart';
 import '../../core/calculation/loss_table.dart';
 import '../../core/calculation/macro_balance.dart';
 import '../../core/calculation/models/calculation_result.dart';
+import '../../core/calculation/models/heat_process.dart';
 import '../../core/calculation/models/ingredient.dart';
 import '../../core/calculation/yield_explanation.dart';
 import '../../core/theme/app_haptics.dart';
 import '../../core/theme/app_space.dart';
 import '../../core/theme/app_typography.dart';
 import 'app_buttons.dart';
+import 'app_field.dart';
 import 'app_sheet.dart';
 import 'instrument_widgets.dart';
 import 'loss_clarity_hints.dart';
@@ -78,7 +80,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
   bool _showPer100g = false;
 
   String m(double value) => CalculationEngine.formatMacro(value);
-  String g(double value) => CalculationEngine.formatGrams(value);
+  String g(double value) => UiFormat.grams(value);
   String k(double value) => CalculationEngine.formatKcal(value);
 
   @override
@@ -92,7 +94,8 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
     return Container(
       color: p.surface,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
+        padding:
+            const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -127,7 +130,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
             _StageRow(
               palette: p,
               number: 2,
-              title: 'После готовки',
+              title: r.process == HeatProcess.cold ? 'Итого' : 'После готовки',
               // Новый расчёт: потери — по группе каждого продукта, одной
               // тройки на блюдо нет (детали — в инспекторе расчёта).
               subtitle: r.usesLossTable
@@ -170,7 +173,8 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
 
   /// Ступень 3: «Порция» — переключатель «на всё блюдо / на 100 г» верхней
   /// строкой, 4 значения в ряд, быстрые пресеты и поле произвольной массы.
-  Widget _buildPortionStage(BuildContext context, Palette p, CalculationResult r) {
+  Widget _buildPortionStage(
+      BuildContext context, Palette p, CalculationResult r) {
     final needsYield = r.usesLossTable && !r.hasYield;
     final per100 = _showPer100g && !needsYield;
     final totalLabel =
@@ -244,7 +248,8 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
               onSelectionChanged: (value) =>
                   setState(() => _showPer100g = value.single),
             ),
-          if (!needsYield && CalculationValidation.warnsImpossiblePer100g(r)) ...[
+          if (!needsYield &&
+              CalculationValidation.warnsImpossiblePer100g(r)) ...[
             const SizedBox(height: Space.x2),
             YieldDensityWarning(
               key: const ValueKey('portion-yield-density-warning'),
@@ -327,9 +332,8 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  per100
-                      ? 'После готовки · на 100 г'
-                      : 'После готовки · на всё блюдо',
+                  '${r.process == HeatProcess.cold ? 'Итого' : 'После готовки'} · '
+                  '${per100 ? 'на 100 г' : 'на всё блюдо'}',
                   style: AppTypography.caption.copyWith(
                     color: p.slabSecondary,
                     fontWeight: FontWeight.w600,
@@ -368,68 +372,53 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                       ),
                     ),
                     if (canSwitch)
-                      Material(
-                        color: p.slabSurface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: Radii.fieldAll,
-                          side: BorderSide(
-                            color: p.slabAccent.withOpacity(0.55),
+                      SegmentedButton<bool>(
+                        key: const ValueKey('hero-mode-toggle'),
+                        showSelectedIcon: false,
+                        style: AppSegmentedStyle.of(p, compact: true).copyWith(
+                          padding: const WidgetStatePropertyAll(
+                            EdgeInsets.symmetric(horizontal: Space.x2),
                           ),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          key: const ValueKey('hero-mode-toggle'),
-                          onTap: () {
-                            AppHaptics.toggle();
-                            final next = !per100;
-                            if (widget.onModeChanged != null) {
-                              widget.onModeChanged!(next);
-                            } else {
-                              setState(() => _showPer100g = next);
-                            }
-                          },
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              minWidth: kMinTapTarget,
-                              minHeight: kMinTapTarget,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: Space.x3,
-                                vertical: Space.x2,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.swap_horiz_rounded,
-                                    size: IconSizes.xs,
-                                    color: p.slabAccent,
-                                  ),
-                                  const SizedBox(width: Space.x1),
-                                  Flexible(
-                                    child: Text(
-                                      per100 ? 'На всё блюдо' : 'На 100 г',
-                                      maxLines: 2,
-                                      textAlign: TextAlign.center,
-                                      style: AppTypography.label.copyWith(
-                                        color: p.slabInk,
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                        segments: const [
+                          ButtonSegment<bool>(
+                            value: false,
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Всё блюдо',
+                                maxLines: 1,
                               ),
                             ),
                           ),
-                        ),
+                          ButtonSegment<bool>(
+                            value: true,
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'На 100 г',
+                                maxLines: 1,
+                              ),
+                            ),
+                          ),
+                        ],
+                        selected: {per100},
+                        onSelectionChanged: (sel) {
+                          if (sel.isEmpty) return;
+                          AppHaptics.toggle();
+                          final next = sel.first;
+                          if (widget.onModeChanged != null) {
+                            widget.onModeChanged!(next);
+                          } else {
+                            setState(() => _showPer100g = next);
+                          }
+                        },
                       ),
                   ],
                 ),
                 const SizedBox(height: Space.x3),
-                Wrap(
-                  spacing: Space.x4,
-                  runSpacing: Space.x1,
-                  children: [
+                Builder(builder: (context) {
+                  final macroWidgets = [
                     InlineMacroCell(
                       type: NutrientType.protein,
                       label: 'Белки',
@@ -460,8 +449,28 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                       onDarkSlab: true,
                       valueKey: const ValueKey('macro-Углеводы'),
                     ),
-                  ],
-                ),
+                  ];
+                  final narrowLarge =
+                      AppLayout.isNarrow(MediaQuery.sizeOf(context).width) &&
+                          AppLayout.isLargeText(
+                              MediaQuery.textScalerOf(context).scale(1.0));
+                  if (narrowLarge) {
+                    return Wrap(
+                      spacing: Space.x4,
+                      runSpacing: Space.x2,
+                      children: macroWidgets,
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: macroWidgets[0]),
+                      const SizedBox(width: Space.x2),
+                      Expanded(child: macroWidgets[1]),
+                      const SizedBox(width: Space.x2),
+                      Expanded(child: macroWidgets[2]),
+                    ],
+                  );
+                }),
               ],
             ),
           ),
@@ -507,8 +516,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
     final media = MediaQuery.sizeOf(context);
     final shortHeight = media.height < 460;
     final textScale = MediaQuery.textScalerOf(context).scale(1.0);
-    final inlineCells =
-        shortHeight || (media.height < 640 && textScale > 1.35);
+    final inlineCells = shortHeight || (media.height < 640 && textScale > 1.35);
     final ultraCompact = shortHeight && textScale > 1.35;
     final compactLabels = textScale > 1.35 || media.width < 360;
     final cells = <(NutrientType, Color, String, String, String, String)>[
@@ -540,7 +548,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                           children: [
                             Flexible(
                               child: Text(
-                                'После готовки · на всё блюдо',
+                                '${r.process == HeatProcess.cold ? 'Итого' : 'После готовки'} · на всё блюдо',
                                 style: AppTypography.caption
                                     .copyWith(color: p.inkSecondary),
                                 maxLines: 1,
@@ -563,7 +571,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                       if (inlineCells)
                         Semantics(
                           label:
-                              'После готовки · на всё блюдо: Белки ${m(r.cookedProtein)} г, Жиры ${m(r.cookedFat)} г, Углеводы ${m(r.cookedCarbs)} г, Энергия ${k(r.cookedKcal)} ккал',
+                              '${r.process == HeatProcess.cold ? 'Итого' : 'После готовки'} · на всё блюдо: Белки ${m(r.cookedProtein)} г, Жиры ${m(r.cookedFat)} г, Углеводы ${m(r.cookedCarbs)} г, Энергия ${k(r.cookedKcal)} ккал',
                           child: Text.rich(
                             TextSpan(
                               style: AppTypography.caption.copyWith(
@@ -667,7 +675,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
         : const <String>[];
     final warnsDensity = CalculationValidation.warnsImpossiblePer100g(r);
     String m(double value) => CalculationEngine.formatMacro(value);
-    String g(double value) => CalculationEngine.formatGrams(value);
+    String g(double value) => UiFormat.grams(value);
     String k(double value) => CalculationEngine.formatKcal(value);
     String macros(double pVal, double fVal, double cVal) =>
         'Б: ${m(pVal)} · Ж: ${m(fVal)} · У: ${m(cVal)} г';
@@ -680,7 +688,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
       backgroundColor: Colors.transparent,
       builder: (context) => AppSheetScaffold(
         title: 'Расчёт блюда',
-        subtitle: 'На 100 г, на порцию и по шагам тепловой обработки.',
+        subtitle: 'На 100 г, на порцию и по этапам готовки.',
         showHandle: true,
         showClose: true,
         maxHeightFactor: 0.9,
@@ -701,395 +709,411 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
             GroupedSurface(
               color: p.sunken,
               padding: const EdgeInsets.all(Space.x4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Результат после готовки',
-                      style: AppTypography.label.copyWith(color: p.inkMuted),
-                    ),
-                    const SizedBox(height: Space.x3),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                r.hasYield
-                                    ? 'На всё блюдо · ${g(r.yieldGrams)} г'
-                                    : 'На всё блюдо',
-                                style: AppTypography.caption
-                                    .copyWith(color: p.inkSecondary),
-                              ),
-                              const SizedBox(height: Space.x1),
-                              Text(
-                                '${k(r.cookedKcal)} ккал',
-                                style:
-                                    AppTypography.title.copyWith(color: p.ink),
-                              ),
-                              const SizedBox(height: Space.x1),
-                              Text(
-                                'Б ${m(r.cookedProtein)} · Ж ${m(r.cookedFat)} · У ${m(r.cookedCarbs)} г',
-                                style: AppTypography.numSm
-                                    .copyWith(color: p.inkSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: Space.x3),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'На 100 г',
-                                style: AppTypography.caption
-                                    .copyWith(color: p.inkSecondary),
-                              ),
-                              const SizedBox(height: Space.x1),
-                              if (r.hasYield) ...[
-                                Text(
-                                  '${k(r.per100gKcal)} ккал',
-                                  style: AppTypography.title
-                                      .copyWith(color: p.accent),
-                                ),
-                                const SizedBox(height: Space.x1),
-                                Text(
-                                  'Б ${m(r.per100gProtein)} · Ж ${m(r.per100gFat)} · У ${m(r.per100gCarbs)} г',
-                                  style: AppTypography.numSm
-                                      .copyWith(color: p.inkSecondary),
-                                ),
-                              ] else
-                                Text(
-                                  'Вес не указан',
-                                  style: AppTypography.bodySm
-                                      .copyWith(color: p.inkMuted),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (r.yieldGrams > 0) ...[
-                const SizedBox(height: Space.x3),
-                // ── 2. Моя порция ────────────────────────────────────────
-                GroupedSurface(
-                  padding: const EdgeInsets.all(Space.x4),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    r.process == HeatProcess.cold ? 'Итого' : 'Результат после готовки',
+                    style: AppTypography.label.copyWith(color: p.inkMuted),
+                  ),
+                  const SizedBox(height: Space.x3),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Моя порция',
-                        style: AppTypography.headline.copyWith(color: p.ink),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              r.hasYield
+                                  ? 'На всё блюдо · ${g(r.yieldGrams)} г'
+                                  : 'На всё блюдо',
+                              style: AppTypography.caption
+                                  .copyWith(color: p.inkSecondary),
+                            ),
+                            const SizedBox(height: Space.x1),
+                            Text(
+                              '${k(r.cookedKcal)} ккал',
+                              style: AppTypography.title.copyWith(color: p.ink),
+                            ),
+                            const SizedBox(height: Space.x1),
+                            _macroAtoms(
+                              [r.cookedProtein, r.cookedFat, r.cookedCarbs],
+                              AppTypography.numSm
+                                  .copyWith(color: p.inkSecondary),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: Space.x2),
-                      _PortionCalculator(
-                        result: r,
-                        keyPrefix: 'inspector-',
+                      const SizedBox(width: Space.x3),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'На 100 г',
+                              style: AppTypography.caption
+                                  .copyWith(color: p.inkSecondary),
+                            ),
+                            const SizedBox(height: Space.x1),
+                            if (r.hasYield) ...[
+                              Text(
+                                '${k(r.per100gKcal)} ккал',
+                                style: AppTypography.title
+                                    .copyWith(color: p.accent),
+                              ),
+                              const SizedBox(height: Space.x1),
+                              _macroAtoms(
+                                [
+                                  r.per100gProtein,
+                                  r.per100gFat,
+                                  r.per100gCarbs
+                                ],
+                                AppTypography.numSm
+                                    .copyWith(color: p.inkSecondary),
+                              ),
+                            ] else
+                              Text(
+                                'Вес не указан',
+                                style: AppTypography.bodySm
+                                    .copyWith(color: p.inkMuted),
+                              ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-              ],
+                ],
+              ),
+            ),
+            if (r.yieldGrams > 0) ...[
               const SizedBox(height: Space.x3),
-              // ── 3. Что изменилось при готовке (+ предупреждения) ───────
+              // ── 2. Моя порция ────────────────────────────────────────
               GroupedSurface(
                 padding: const EdgeInsets.all(Space.x4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Что изменилось при готовке',
+                      'Моя порция',
                       style: AppTypography.headline.copyWith(color: p.ink),
                     ),
                     const SizedBox(height: Space.x2),
-                    Wrap(
-                      spacing: Space.x2,
-                      runSpacing: Space.x1,
-                      children: [
-                        for (final stepLabel in [
-                          'Сырьё ${g(r.rawTotalWeight)} г',
-                          '→ ${r.process.label}',
-                          '→ ${r.hasYield ? 'Готово ${g(r.yieldGrams)} г' : 'Вес не указан'}',
-                        ])
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Space.x2,
-                              vertical: Space.x1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: p.sunken,
-                              borderRadius: Radii.chipAll,
-                            ),
-                            child: Text(
-                              stepLabel,
-                              style: AppTypography.caption.copyWith(
-                                color: p.ink,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: Space.x2),
-                    Text(
-                      e.badge,
-                      style: AppTypography.bodySm.copyWith(
-                        color: p.ink,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: Space.x1),
-                    Text(
-                      e.description,
-                      style: AppTypography.bodySm
-                          .copyWith(color: p.inkSecondary),
-                    ),
-                    if (warnsDensity) ...[
-                      const SizedBox(height: Space.x2),
-                      YieldDensityWarning(
-                        key: const ValueKey('inspector-yield-density-warning'),
-                        result: r,
-                      ),
-                    ],
-                    if (clarityNotes.isNotEmpty) ...[
-                      const SizedBox(height: Space.x2),
-                      Container(
-                        key: const ValueKey('inspector-loss-clarity-hints'),
-                        padding: const EdgeInsets.all(Space.x3),
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: Radii.fieldAll,
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(Icons.info_outline_rounded,
-                                size: IconSizes.xs, color: p.accent),
-                            const SizedBox(width: Space.x2),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  for (final note in clarityNotes)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                          bottom: Space.x1),
-                                      child: Text(
-                                        note,
-                                        style: AppTypography.caption
-                                            .copyWith(color: p.ink),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: Space.x3),
-              // ── 4. Детали по требованию (аккордеоны) ──────────────────
-              GroupedSurface(
-                padding: EdgeInsets.zero,
-                child: Column(
-                  children: [
-                    if (contributions.isNotEmpty || r.cookedKcal > 0) ...[
-                      ExpansionTile(
-                        key: const ValueKey('inspector-acc-contrib'),
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        title: Text(
-                          'Вклад продуктов и баланс БЖУ',
-                          style: AppTypography.label.copyWith(color: p.ink),
-                        ),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                            Space.x4, 0, Space.x4, Space.x4),
-                        children: [
-                          if (r.cookedKcal > 0) ...[
-                            MacroBalanceBar(
-                              key: const ValueKey('inspector-macro-balance'),
-                              balance: MacroBalance.fromMacros(
-                                protein: r.cookedProtein,
-                                fat: r.cookedFat,
-                                carbs: r.cookedCarbs,
-                              ),
-                            ),
-                            if (contributions.isNotEmpty)
-                              const SizedBox(height: Space.x3),
-                          ],
-                          if (contributions.isNotEmpty)
-                            _IngredientContributionSection(items: contributions),
-                        ],
-                      ),
-                      Divider(color: p.divider, height: 1),
-                    ],
-                    ExpansionTile(
-                      key: const ValueKey('inspector-acc-steps'),
-                      shape: const Border(),
-                      collapsedShape: const Border(),
-                      title: Text(
-                        'Подробный расчёт по шагам',
-                        style: AppTypography.label.copyWith(color: p.ink),
-                      ),
-                      childrenPadding: const EdgeInsets.fromLTRB(
-                          Space.x4, 0, Space.x4, Space.x4),
-                      children: [
-                        _buildStepSection(
-                          palette: p,
-                          stepNumber: 1,
-                          title: 'Сырьё · нетто ${g(r.rawTotalWeight)} г',
-                          content: Wrap(
-                            spacing: Space.x3,
-                            runSpacing: Space.x1,
-                            children: [
-                              InlineMacroCell(
-                                type: NutrientType.protein,
-                                value: m(r.rawTotalProtein),
-                                unit: 'г',
-                                compact: true,
-                              ),
-                              InlineMacroCell(
-                                type: NutrientType.fat,
-                                value: m(r.rawTotalFat),
-                                unit: 'г',
-                                compact: true,
-                              ),
-                              InlineMacroCell(
-                                type: NutrientType.carbs,
-                                value: m(r.rawTotalCarbs),
-                                unit: 'г',
-                                compact: true,
-                              ),
-                            ],
-                          ),
-                        ),
-                        Divider(color: p.divider, height: Space.x4),
-                        if (r.usesLossTable)
-                          _buildLossLinesSection(p, r)
-                        else
-                          _buildStepSection(
-                            palette: p,
-                            stepNumber: 2,
-                            title: 'Потери при готовке — сохранность',
-                            content: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                for (final row in [
-                                  (
-                                    'Белки',
-                                    r.rawTotalProtein,
-                                    r.retentionProtein,
-                                    r.cookedProtein
-                                  ),
-                                  (
-                                    'Жиры',
-                                    r.rawTotalFat,
-                                    r.retentionFat,
-                                    r.cookedFat
-                                  ),
-                                  (
-                                    'Углеводы',
-                                    r.rawTotalCarbs,
-                                    r.retentionCarbs,
-                                    r.cookedCarbs
-                                  ),
-                                ])
-                                  Padding(
-                                    padding:
-                                        const EdgeInsets.only(top: Space.x1),
-                                    child: Text(
-                                      '${row.$1}: ${m(row.$2)} × ${CalculationEngine.formatPercent(row.$3)}% = ${m(row.$4)} г',
-                                      style: AppTypography.numSm
-                                          .copyWith(color: p.ink),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        Divider(color: p.divider, height: Space.x4),
-                        _buildStepSection(
-                          palette: p,
-                          stepNumber: 3,
-                          title: 'Энергетическая ценность после готовки',
-                          content: GroupedSurface(
-                            color: p.sunken,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Space.x3,
-                              vertical: Space.x2,
-                            ),
-                            borderRadius: Radii.fieldAll,
-                            child: Text(
-                              '${m(r.cookedProtein)} × 4 + ${m(r.cookedFat)} × 9 + ${m(r.cookedCarbs)} × 4 = ${k(r.cookedKcal)} ккал',
-                              style: AppTypography.formulaMono
-                                  .copyWith(color: p.ink),
-                            ),
-                          ),
-                        ),
-                        if (r.yieldGrams > 0) ...[
-                          Divider(color: p.divider, height: Space.x4),
-                          _buildStepSection(
-                            palette: p,
-                            stepNumber: 4,
-                            title: 'На 100 г (при выходе ${g(r.yieldGrams)} г)',
-                            content: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Каждый итог после готовки × 100 / ${g(r.yieldGrams)}',
-                                  style: AppTypography.caption
-                                      .copyWith(color: p.inkMuted),
-                                ),
-                                const SizedBox(height: Space.x1),
-                                Text(
-                                  '${macros(r.per100gProtein, r.per100gFat, r.per100gCarbs)} · ${k(r.per100gKcal)} ккал',
-                                  style: AppTypography.numSm.copyWith(
-                                    color: p.ink,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    Divider(color: p.divider, height: 1),
-                    ExpansionTile(
-                      key: const ValueKey('inspector-acc-sources'),
-                      shape: const Border(),
-                      collapsedShape: const Border(),
-                      title: Text(
-                        'Источники данных и округление',
-                        style: AppTypography.label.copyWith(color: p.ink),
-                      ),
-                      childrenPadding: const EdgeInsets.fromLTRB(
-                          Space.x4, 0, Space.x4, Space.x4),
-                      children: [
-                        Text(
-                          'Сырой состав и готовое блюдо — разные стадии, а не противоречащие значения. '
-                          '${r.usesLossTable ? 'Потери берутся из таблицы МР 2.3.0419-26 (прил. 4–5) по группе каждого продукта; вес готового блюда вводит повар. $kNotGostNotice ' : 'Сохранность задаётся в параметрах и не определяет уварку. '}Округление как в бланке: '
-                          'БЖУ до 0,01 г, энергия до 0,1 ккал; энергия считается по округлённым БЖУ.',
-                          style: AppTypography.caption
-                              .copyWith(color: p.inkSecondary),
-                        ),
-                      ],
+                    _PortionCalculator(
+                      result: r,
+                      keyPrefix: 'inspector-',
                     ),
                   ],
                 ),
               ),
             ],
-          ),
+            const SizedBox(height: Space.x3),
+            // ── 3. Что изменилось при готовке (+ предупреждения) ───────
+            GroupedSurface(
+              padding: const EdgeInsets.all(Space.x4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Что изменилось при готовке',
+                    style: AppTypography.headline.copyWith(color: p.ink),
+                  ),
+                  const SizedBox(height: Space.x2),
+                  Wrap(
+                    spacing: Space.x2,
+                    runSpacing: Space.x1,
+                    children: [
+                      for (final stepLabel in [
+                        'Сырьё ${g(r.rawTotalWeight)} г',
+                        '→ ${r.process.label}',
+                        '→ ${r.hasYield ? 'Готово ${g(r.yieldGrams)} г' : 'Вес не указан'}',
+                      ])
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: Space.x2,
+                            vertical: Space.x1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.sunken,
+                            borderRadius: Radii.chipAll,
+                          ),
+                          child: Text(
+                            stepLabel,
+                            style: AppTypography.caption.copyWith(
+                              color: p.ink,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.x2),
+                  Text(
+                    e.badge,
+                    style: AppTypography.bodySm.copyWith(
+                      color: p.ink,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: Space.x1),
+                  Text(
+                    e.description,
+                    key: const ValueKey('inspector-yield-description'),
+                    style: AppTypography.bodySm.copyWith(color: p.inkSecondary),
+                  ),
+                  if (warnsDensity) ...[
+                    const SizedBox(height: Space.x2),
+                    YieldDensityWarning(
+                      key: const ValueKey('inspector-yield-density-warning'),
+                      result: r,
+                    ),
+                  ],
+                  if (clarityNotes.isNotEmpty) ...[
+                    const SizedBox(height: Space.x2),
+                    Container(
+                      key: const ValueKey('inspector-loss-clarity-hints'),
+                      padding: const EdgeInsets.all(Space.x3),
+                      decoration: BoxDecoration(
+                        color: p.accentSoft,
+                        borderRadius: Radii.fieldAll,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.info_outline_rounded,
+                              size: IconSizes.xs, color: p.accent),
+                          const SizedBox(width: Space.x2),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final note in clarityNotes)
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.only(bottom: Space.x1),
+                                    child: note ==
+                                            LossClarityHints.boilPlantNote
+                                        ? ExpansionTile(
+                                            tilePadding: EdgeInsets.zero,
+                                            shape: const Border(),
+                                            collapsedShape: const Border(),
+                                            title: Text(
+                                                'Варка считается без слива отвара',
+                                                style: AppTypography.caption
+                                                    .copyWith(color: p.ink)),
+                                            children: [
+                                              Text(note,
+                                                  style: AppTypography.caption
+                                                      .copyWith(color: p.ink))
+                                            ],
+                                          )
+                                        : Text(note,
+                                            style: AppTypography.caption
+                                                .copyWith(color: p.ink)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: Space.x3),
+            // ── 4. Детали по требованию (аккордеоны) ──────────────────
+            GroupedSurface(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  if (contributions.isNotEmpty || r.cookedKcal > 0) ...[
+                    ExpansionTile(
+                      key: const ValueKey('inspector-acc-contrib'),
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      title: Text(
+                        'Вклад продуктов и баланс БЖУ',
+                        style: AppTypography.label.copyWith(color: p.ink),
+                      ),
+                      childrenPadding: const EdgeInsets.fromLTRB(
+                          Space.x4, 0, Space.x4, Space.x4),
+                      children: [
+                        if (r.cookedKcal > 0) ...[
+                          MacroBalanceBar(
+                            key: const ValueKey('inspector-macro-balance'),
+                            balance: MacroBalance.fromMacros(
+                              protein: r.cookedProtein,
+                              fat: r.cookedFat,
+                              carbs: r.cookedCarbs,
+                            ),
+                          ),
+                          if (contributions.isNotEmpty)
+                            const SizedBox(height: Space.x3),
+                        ],
+                        if (contributions.isNotEmpty)
+                          _IngredientContributionSection(items: contributions),
+                      ],
+                    ),
+                    Divider(color: p.divider, height: 1),
+                  ],
+                  ExpansionTile(
+                    key: const ValueKey('inspector-acc-steps'),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    title: Text(
+                      'Подробный расчёт по шагам',
+                      style: AppTypography.label.copyWith(color: p.ink),
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(
+                        Space.x4, 0, Space.x4, Space.x4),
+                    children: [
+                      _buildStepSection(
+                        palette: p,
+                        stepNumber: 1,
+                        title: 'Сырьё · нетто ${g(r.rawTotalWeight)} г',
+                        content: Wrap(
+                          spacing: Space.x3,
+                          runSpacing: Space.x1,
+                          children: [
+                            InlineMacroCell(
+                              type: NutrientType.protein,
+                              value: m(r.rawTotalProtein),
+                              unit: 'г',
+                              compact: true,
+                            ),
+                            InlineMacroCell(
+                              type: NutrientType.fat,
+                              value: m(r.rawTotalFat),
+                              unit: 'г',
+                              compact: true,
+                            ),
+                            InlineMacroCell(
+                              type: NutrientType.carbs,
+                              value: m(r.rawTotalCarbs),
+                              unit: 'г',
+                              compact: true,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Divider(color: p.divider, height: Space.x4),
+                      if (r.usesLossTable)
+                        _buildLossLinesSection(p, r)
+                      else
+                        _buildStepSection(
+                          palette: p,
+                          stepNumber: 2,
+                          title: 'Потери при готовке — сохранность',
+                          content: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final row in [
+                                (
+                                  'Белки',
+                                  r.rawTotalProtein,
+                                  r.retentionProtein,
+                                  r.cookedProtein
+                                ),
+                                (
+                                  'Жиры',
+                                  r.rawTotalFat,
+                                  r.retentionFat,
+                                  r.cookedFat
+                                ),
+                                (
+                                  'Углеводы',
+                                  r.rawTotalCarbs,
+                                  r.retentionCarbs,
+                                  r.cookedCarbs
+                                ),
+                              ])
+                                Padding(
+                                  padding: const EdgeInsets.only(top: Space.x1),
+                                  child: Text(
+                                    '${row.$1}: ${m(row.$2)} × ${CalculationEngine.formatPercent(row.$3)}% = ${m(row.$4)} г',
+                                    style: AppTypography.numSm
+                                        .copyWith(color: p.ink),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      Divider(color: p.divider, height: Space.x4),
+                      _buildStepSection(
+                        palette: p,
+                        stepNumber: 3,
+                        title: 'Энергетическая ценность после готовки',
+                        content: GroupedSurface(
+                          color: p.sunken,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: Space.x3,
+                            vertical: Space.x2,
+                          ),
+                          borderRadius: Radii.fieldAll,
+                          child: Text(
+                            '${m(r.cookedProtein)} × 4 + ${m(r.cookedFat)} × 9 + ${m(r.cookedCarbs)} × 4 = ${k(r.cookedKcal)} ккал',
+                            style: AppTypography.formulaMono
+                                .copyWith(color: p.ink),
+                          ),
+                        ),
+                      ),
+                      if (r.yieldGrams > 0) ...[
+                        Divider(color: p.divider, height: Space.x4),
+                        _buildStepSection(
+                          palette: p,
+                          stepNumber: 4,
+                          title: 'На 100 г (при выходе ${g(r.yieldGrams)} г)',
+                          content: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Каждый итог после готовки × 100 / ${g(r.yieldGrams)}',
+                                style: AppTypography.caption
+                                    .copyWith(color: p.inkMuted),
+                              ),
+                              const SizedBox(height: Space.x1),
+                              Text(
+                                '${macros(r.per100gProtein, r.per100gFat, r.per100gCarbs)} · ${k(r.per100gKcal)} ккал',
+                                style: AppTypography.numSm.copyWith(
+                                  color: p.ink,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  Divider(color: p.divider, height: 1),
+                  ExpansionTile(
+                    key: const ValueKey('inspector-acc-sources'),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    title: Text(
+                      'Источники данных и округление',
+                      style: AppTypography.label.copyWith(color: p.ink),
+                    ),
+                    childrenPadding: const EdgeInsets.fromLTRB(
+                        Space.x4, 0, Space.x4, Space.x4),
+                    children: [
+                      Text(
+                        'Сырой состав и готовое блюдо — разные стадии, а не противоречащие значения. '
+                        '${r.usesLossTable ? 'Потери берутся из таблицы МР\u00A02.3.0419-26 (прил. 4–5) по группе каждого продукта; вес готового блюда вводит повар. $kNotGostNotice ' : 'Сохранность задаётся в параметрах и не определяет уварку. '}Округление как в бланке: '
+                        'БЖУ до 0,01 г, энергия до 0,1 ккал; энергия считается по округлённым БЖУ.',
+                        style: AppTypography.caption
+                            .copyWith(color: p.inkSecondary),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
   }
 
   /// Шаг 2 нового расчёта: потери по каждому ингредиенту — группа, способ,
@@ -1097,8 +1121,10 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
   static Widget _buildLossLinesSection(Palette p, CalculationResult r) {
     String pct(double v) => CalculationEngine.formatGrams(v);
     String m(double value) => CalculationEngine.formatMacro(value);
-    String macros(double p, double f, double c) =>
-        'Б: ${m(p)} · Ж: ${m(f)} · У: ${m(c)} г';
+    final totalStyle = AppTypography.numSm.copyWith(
+      color: p.accent,
+      fontWeight: FontWeight.w700,
+    );
     return _buildStepSection(
       palette: p,
       stepNumber: 2,
@@ -1115,11 +1141,18 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
               color: p.accentSoft,
               borderRadius: Radii.fieldAll,
             ),
-            child: Text(
-              'Итого после готовки: ${macros(r.cookedProtein, r.cookedFat, r.cookedCarbs)}',
+            child: Column(
               key: const ValueKey('inspector-loss-total'),
-              style: AppTypography.numSm
-                  .copyWith(color: p.accent, fontWeight: FontWeight.w700),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(r.process == HeatProcess.cold ? 'Итого' : 'Итого после готовки', style: totalStyle),
+                const SizedBox(height: Space.x1),
+                _numberAtoms([
+                  'Б\u00A0${m(r.cookedProtein)}\u00A0г',
+                  'Ж\u00A0${m(r.cookedFat)}\u00A0г',
+                  'У\u00A0${m(r.cookedCarbs)}\u00A0г',
+                ], totalStyle),
+              ],
             ),
           ),
           const SizedBox(height: Space.x2),
@@ -1152,10 +1185,7 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                         TextSpan(
                           text:
                               '\n${line.group.label}${line.groupIsManual ? ' (вручную)' : ''} · '
-                              '${line.process.label}${line.processIsManual ? ' (вручную)' : ''} — '
-                              'потери Б ${pct(line.loss.protein)} %, Ж ${pct(line.loss.fat)} %, '
-                              'У ${pct(line.loss.carbs)} %'
-                              '${line.loss.isVerified ? '' : ' (оценка)'}',
+                              '${line.process.label}${line.processIsManual ? ' (вручную)' : ''}',
                           style: AppTypography.caption
                               .copyWith(color: p.inkSecondary),
                         ),
@@ -1163,20 +1193,26 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                     ),
                   ),
                   const SizedBox(height: Space.x1),
-                  Text(
-                    'Б ${m(line.rawProtein)} → ${m(line.cookedProtein)} · '
-                    'Ж ${m(line.rawFat)} → ${m(line.cookedFat)} · '
-                    'У ${m(line.rawCarbs)} → ${m(line.cookedCarbs)} г',
-                    style: AppTypography.numSm.copyWith(
-                      color: p.ink,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+                  _numberAtoms([
+                    'Б\u00A0${pct(line.loss.protein)}\u00A0%',
+                    'Ж\u00A0${pct(line.loss.fat)}\u00A0%',
+                    'У\u00A0${pct(line.loss.carbs)}\u00A0%',
+                    if (!line.loss.isVerified) '(оценка)',
+                  ], AppTypography.caption.copyWith(color: p.inkSecondary)),
+                  const SizedBox(height: Space.x1),
+                  _numberAtoms(
+                      [
+                        'Б\u00A0${m(line.rawProtein)}\u00A0→\u00A0${m(line.cookedProtein)}\u00A0г',
+                        'Ж\u00A0${m(line.rawFat)}\u00A0→\u00A0${m(line.cookedFat)}\u00A0г',
+                        'У\u00A0${m(line.rawCarbs)}\u00A0→\u00A0${m(line.cookedCarbs)}\u00A0г',
+                      ],
+                      AppTypography.numSm
+                          .copyWith(color: p.ink, fontWeight: FontWeight.w600)),
                 ],
               ),
             ),
           Text(
-            'Источник потерь: МР 2.3.0419-26, прил. 4–5; «оценка» — '
+            'Источник потерь: МР\u00A02.3.0419-26, прил. 4–5; «оценка» — '
             'ближайший аналог, строки в источнике нет.',
             style: AppTypography.caption.copyWith(color: p.inkMuted),
           ),
@@ -1210,8 +1246,8 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
                             padding: const EdgeInsets.only(bottom: Space.x1),
                             child: Text(
                               note,
-                              style: AppTypography.caption
-                                  .copyWith(color: p.ink),
+                              style:
+                                  AppTypography.caption.copyWith(color: p.ink),
                             ),
                           ),
                       ],
@@ -1237,22 +1273,29 @@ class _MacroSummaryBarState extends State<MacroSummaryBar> {
       children: [
         Row(
           children: [
-            Container(
-              width: Space.x5,
-              height: Space.x5,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: palette.accentSoft,
-                shape: BoxShape.circle,
-              ),
-              child: Text(
-                '$stepNumber',
-                style: AppTypography.caption.copyWith(
-                  color: palette.accent,
-                  fontWeight: FontWeight.w700,
+            Builder(builder: (context) {
+              // Диаметр растёт вместе с масштабом текста: 20 dp при 1×,
+              // 40 dp при 2×, чтобы цифра этапа не подрезалась кругом.
+              final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+              final badgeSize = (Space.x5 * textScale).clamp(Space.x5, 40.0);
+              return Container(
+                key: ValueKey('inspector-step-badge-$stepNumber'),
+                width: badgeSize,
+                height: badgeSize,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: palette.accentSoft,
+                  shape: BoxShape.circle,
                 ),
-              ),
-            ),
+                child: Text(
+                  '$stepNumber',
+                  style: AppTypography.caption.copyWith(
+                    color: palette.accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              );
+            }),
             const SizedBox(width: Space.x2),
             Expanded(
               child: Text(
@@ -1323,8 +1366,7 @@ class _StageRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: AppTypography.label.copyWith(color: p.ink)),
+                Text(title, style: AppTypography.label.copyWith(color: p.ink)),
                 Text(
                   subtitle,
                   style: AppTypography.caption.copyWith(color: p.inkSecondary),
@@ -1423,8 +1465,6 @@ class _PortionCalculatorState extends State<_PortionCalculator> {
     final prefix = widget.keyPrefix;
     final portion = r.portion(_portionGrams);
     final g = CalculationEngine.formatGrams;
-    final m = CalculationEngine.formatMacro;
-    final k = CalculationEngine.formatKcal;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1437,9 +1477,8 @@ class _PortionCalculatorState extends State<_PortionCalculator> {
               ChoiceChip(
                 key: ValueKey('${prefix}portion-preset-$grams'),
                 label: Text('$grams г'),
-                selected:
-                    (_portionGrams - grams).abs() < 0.01 &&
-                        _portionError == null,
+                selected: (_portionGrams - grams).abs() < 0.01 &&
+                    _portionError == null,
                 showCheckmark: false,
                 materialTapTargetSize: MaterialTapTargetSize.padded,
                 onSelected: (_) => _selectPortionPreset(grams),
@@ -1447,30 +1486,32 @@ class _PortionCalculatorState extends State<_PortionCalculator> {
           ],
         ),
         const SizedBox(height: Space.x2),
-        TextFormField(
-          key: ValueKey('${prefix}portion-grams'),
-          controller: _portionCtrl,
-          keyboardType:
-              const TextInputType.numberWithOptions(decimal: true),
-          style: AppTypography.num,
-          decoration: InputDecoration(
-            isDense: true,
-            labelText: 'Масса порции, г',
-            errorText: _portionError,
-            contentPadding: const EdgeInsets.symmetric(
-                horizontal: Space.x3, vertical: Space.x2),
+        AppField(
+          label: 'Масса порции',
+          child: TextFormField(
+            key: ValueKey('${prefix}portion-grams'),
+            controller: _portionCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: AppTypography.num,
+            decoration: InputDecoration(
+              isDense: true,
+              suffixText: 'г',
+              errorText: _portionError,
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: Space.x3, vertical: Space.x2),
+            ),
+            onChanged: (text) {
+              final v = CalculationEngine.parseInputDouble(text);
+              setState(() {
+                if (v == null || v < .1 || v > 9999999) {
+                  _portionError = 'Введите массу от 0,1 до 9 999 999 г';
+                } else {
+                  _portionGrams = v;
+                  _portionError = null;
+                }
+              });
+            },
           ),
-          onChanged: (text) {
-            final v = CalculationEngine.parseInputDouble(text);
-            setState(() {
-              if (v == null || v < .1 || v > 9999999) {
-                _portionError = 'Введите массу от 0,1 до 9999999 г';
-              } else {
-                _portionGrams = v;
-                _portionError = null;
-              }
-            });
-          },
         ),
         const SizedBox(height: Space.x2),
         Container(
@@ -1482,18 +1523,39 @@ class _PortionCalculatorState extends State<_PortionCalculator> {
             color: p.sunken,
             borderRadius: Radii.fieldAll,
           ),
-          child: Text(
-            'Порция ${g(_portionGrams)} г: '
-            'Б: ${m(portion.protein)} · Ж: ${m(portion.fat)} · У: ${m(portion.carbs)} г '
-            '· ${k(portion.kcal)} ккал',
+          child: Column(
             key: ValueKey('${prefix}portion-result'),
-            style: AppTypography.numSm
-                .copyWith(color: p.ink, fontWeight: FontWeight.w600),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Порция ${g(_portionGrams)}\u00A0г',
+                  style: AppTypography.label.copyWith(color: p.ink)),
+              const SizedBox(height: Space.x1),
+              _macroAtoms(
+                  [portion.protein, portion.fat, portion.carbs],
+                  AppTypography.numSm
+                      .copyWith(color: p.ink, fontWeight: FontWeight.w600),
+                  energy: portion.kcal),
+            ],
           ),
         ),
       ],
     );
   }
+}
+
+Widget _numberAtoms(List<String> labels, TextStyle style) => Wrap(
+      spacing: Space.x2,
+      runSpacing: Space.x1,
+      children: [for (final label in labels) Text(label, style: style)],
+    );
+
+Widget _macroAtoms(List<double> grams, TextStyle style, {double? energy}) {
+  const labels = ['Б', 'Ж', 'У'];
+  return _numberAtoms([
+    for (var i = 0; i < labels.length; i++)
+      '${labels[i]}\u00A0${CalculationEngine.formatMacro(grams[i])}\u00A0г',
+    if (energy != null) '${CalculationEngine.formatKcal(energy)}\u00A0ккал',
+  ], style);
 }
 
 enum _ContributionMetric { kcal, protein, fat, carbs }
@@ -1740,4 +1802,3 @@ class _IngredientContributionSectionState
     );
   }
 }
-

@@ -75,10 +75,13 @@ class _ShareRecipeSheetState extends State<ShareRecipeSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (customIds.isNotEmpty) ...[
+            Text('Свои продукты (${customIds.length}) тоже войдут в файл.',
+                style: AppTypography.bodySm.copyWith(color: p.inkSecondary)),
+            const SizedBox(height: Space.x1),
+          ],
           Text(
-            customIds.isEmpty
-                ? 'Коллега сможет открыть рецепт через «Настройки и справка → Восстановить из копии».'
-                : 'В составе есть свои продукты (${customIds.length}) — они тоже войдут в файл. Импорт: «Настройки и справка → Восстановить из копии».',
+            'Импорт: Настройки и справка →\nВосстановить из копии',
             style: AppTypography.bodySm.copyWith(color: p.inkSecondary),
           ),
           const SizedBox(height: Space.x3),

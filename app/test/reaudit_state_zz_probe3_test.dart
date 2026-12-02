@@ -27,6 +27,6 @@ void main() {
     // Keep draining diagnostic layout exceptions (see reaudit_state_01 L270-289),
     // and assert the user-facing error banner invariant (A3-TEST-02).
     expect(errs, isNotNull);
-    expect(find.text('Проверьте выход и параметры блюда'), findsOneWidget);
+    expect(find.text('Проверьте параметры блюда'), findsOneWidget);
   });
 }

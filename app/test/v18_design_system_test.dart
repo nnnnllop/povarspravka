@@ -181,8 +181,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('+10 г'));
     await tester.pumpAndSettle();
-    expect(find.text('150010'), findsOneWidget);
-    expect(find.text('99999'), findsNothing);
+    expect(find.text('150 010'), findsOneWidget);
+    expect(find.text('99 999'), findsNothing);
 
     await tester.pumpWidget(
       MaterialApp(
@@ -199,7 +199,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('+10 г'));
     await tester.pumpAndSettle();
-    expect(find.text('150010'), findsOneWidget);
+    expect(find.text('150 010'), findsOneWidget);
   });
 
   testWidgets('HomeScreen multi-select shows hidden count, Снять всё and PopScope',
@@ -250,6 +250,8 @@ void main() {
     expect(find.byType(InstrumentSlab), findsNothing);
     expect(find.byType(GroupedSurface), findsOneWidget);
 
+    await tester.tap(find.byKey(const ValueKey('home-overflow-btn')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('home-select-mode-btn')));
     await tester.pumpAndSettle();
     expect(find.text('Выбрано 0'), findsOneWidget);

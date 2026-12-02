@@ -414,7 +414,7 @@ void main() {
         child: MaterialApp(theme: AppTheme.light, home: const HomeScreen()),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('Мой суп'), findsWidgets);
+      expect(find.textContaining('Мой суп'), findsWidgets);
 
       final newCalcBtn = find.text('Новый расчёт').first;
       await tester.ensureVisible(newCalcBtn);
